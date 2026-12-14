@@ -1,0 +1,211 @@
+{
+ "note": "Official names by OSM id. conf: osm = OSM name matches the user list; inferred = matched by letter and cluster, to confirm. hide = outside the campus outline.",
+ "names": {
+  "r20995799": {
+   "name": "SJT · Silver Jubilee Tower",
+   "tier": 1,
+   "conf": "osm"
+  },
+  "r21134208": {
+   "name": "TT · Technology Tower",
+   "tier": 1,
+   "conf": "osm"
+  },
+  "r14938176": {
+   "name": "MB · Main Building",
+   "tier": 1,
+   "conf": "osm"
+  },
+  "r20827200": {
+   "name": "SMV · Sir M. Visvesvaraya Block",
+   "tier": 1,
+   "conf": "osm"
+  },
+  "r20994538": {
+   "name": "GDN · G.D. Naidu Block",
+   "tier": 1,
+   "conf": "osm"
+  },
+  "w1542862452": {
+   "name": "PRP · Pearl Research Park",
+   "tier": 1,
+   "conf": "osm"
+  },
+  "w741165347": {
+   "name": "MGB · Mahatma Gandhi Block",
+   "tier": 1,
+   "conf": "osm"
+  },
+  "w1548342976": {
+   "name": "Anna Auditorium",
+   "tier": 1,
+   "conf": "osm"
+  },
+  "w93175156": {
+   "name": "Periyar EVR Central Library",
+   "tier": 1,
+   "conf": "osm"
+  },
+  "w1555145366": {
+   "name": "Main Gate",
+   "tier": 1,
+   "conf": "osm"
+  },
+  "w556538991": {
+   "name": "Food Court",
+   "tier": 1,
+   "conf": "osm"
+  },
+  "w556538992": {
+   "name": "Food Court",
+   "tier": 1,
+   "conf": "osm"
+  },
+  "w556538993": {
+   "name": "Food Court",
+   "tier": 1,
+   "conf": "osm"
+  },
+  "w1539926098": {
+   "name": "MH P · Sardar Patel Block",
+   "tier": 1,
+   "conf": "inferred"
+  },
+  "w741164862": {
+   "name": "VIT Stadium",
+   "tier": 1,
+   "conf": "inferred"
+  },
+  "r21239227": {
+   "name": "MH A · Albert Einstein",
+   "tier": 2,
+   "conf": "inferred"
+  },
+  "w1117413508": {
+   "name": "MH B · Swami Vivekananda",
+   "tier": 2,
+   "conf": "inferred"
+  },
+  "w741164860": {
+   "name": "MH B Annex",
+   "tier": 2,
+   "conf": "inferred"
+  },
+  "r21239226": {
+   "name": "MH C · Rabindranath Tagore",
+   "tier": 2,
+   "conf": "inferred"
+  },
+  "r21358623": {
+   "name": "MH D · Nelson Mandela",
+   "tier": 2,
+   "conf": "inferred"
+  },
+  "w556539018": {
+   "name": "MH D Annex",
+   "tier": 2,
+   "conf": "inferred"
+  },
+  "r21358622": {
+   "name": "MH E · Sir C.V. Raman",
+   "tier": 2,
+   "conf": "inferred"
+  },
+  "w556539007": {
+   "name": "MH F · Ramanujam",
+   "tier": 2,
+   "conf": "inferred"
+  },
+  "r21358621": {
+   "name": "MH G · Socrates",
+   "tier": 2,
+   "conf": "inferred"
+  },
+  "w556538998": {
+   "name": "MH H",
+   "tier": 2,
+   "conf": "inferred"
+  },
+  "w556538997": {
+   "name": "MH J · John F Kennedy",
+   "tier": 2,
+   "conf": "inferred"
+  },
+  "r21136438": {
+   "name": "MH K · Dr. Sarvepalli Radhakrishnan",
+   "tier": 2,
+   "conf": "inferred"
+  },
+  "r21136436": {
+   "name": "MH L · Netaji Subhas Chandra Bose",
+   "tier": 2,
+   "conf": "inferred"
+  },
+  "r21109571": {
+   "name": "MH M · Quaid-e-Millat Muhammed Ismail",
+   "tier": 2,
+   "conf": "inferred"
+  },
+  "w1540238549": {
+   "name": "MH M Annex",
+   "tier": 2,
+   "conf": "inferred"
+  },
+  "r21109570": {
+   "name": "MH N · Charles Darwin",
+   "tier": 2,
+   "conf": "inferred"
+  },
+  "r21111598": {
+   "name": "MH Q · Vajpayee",
+   "tier": 2,
+   "conf": "inferred"
+  },
+  "r21116787": {
+   "name": "MH R · Muthamizh Arignar Kalaignar M. Karunanidhi",
+   "tier": 2,
+   "conf": "inferred"
+  },
+  "w1432256652": {
+   "name": "MH S · Abdul Kalam",
+   "tier": 2,
+   "conf": "inferred"
+  },
+  "w1432256651": {
+   "name": "MH T · Jagadish Chandra Bose",
+   "tier": 2,
+   "conf": "inferred"
+  },
+  "w370764917": {
+   "name": "CDMM",
+   "tier": 2,
+   "conf": "osm"
+  },
+  "w93127404": {
+   "name": "CTS · Estates Office",
+   "tier": 2,
+   "conf": "osm"
+  },
+  "n7257421590": {
+   "hide": true
+  },
+  "n10858550715": {
+   "hide": true
+  },
+  "w741165354": {
+   "hide": true
+  },
+  "w1117411982": {
+   "hide": true
+  },
+  "w1524753805": {
+   "hide": true
+  },
+  "r15792479": {
+   "hide": true
+  },
+  "r15931945": {
+   "hide": true
+  }
+ }
+}

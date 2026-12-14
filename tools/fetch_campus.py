@@ -15,12 +15,17 @@ What it does, once, at bake time (the page never talks to these services):
      request) and re-zeroes it so the centre is y = 0. Falls back to flat ground with a warning.
   5. Writes data/<name>.json with coordinates rounded to 0.1 m.
 
+  --source osmapi fetches step 1 from the OSM API's map call instead of Overpass (everything in the bbox, no tag
+  filter, split into 4 tiles if the API refuses the size). Use it when no Overpass server is reachable.
+
 Standard library only. It sends a generic User-Agent and nothing about you.
 """
-import argparse, json, math, os, random, sys, time, urllib.parse, urllib.request
+import argparse, json, math, os, random, sys, time, urllib.error, urllib.parse, urllib.request
+import xml.etree.ElementTree as ET
 
 UA = 'campus-toolkit/1.0'
 OVERPASS = 'https://overpass-api.de/api/interpreter'
+OSMAPI = 'https://api.openstreetmap.org/api/0.6/map'
 ELEVATION = 'https://api.open-meteo.com/v1/elevation'
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'data')
 CREDITS = ['© OpenStreetMap contributors (ODbL)', 'Elevation: Open-Meteo (CC BY 4.0), Copernicus DEM GLO-90']
@@ -169,6 +174,40 @@ out skel qt;"""
     print('Overpass: one query for the bbox ...', flush=True)
     return http(OVERPASS, urllib.parse.urlencode({'data': q}).encode())
 
+def osm_xml_to_elements(xml_bytes):
+    """OSM API XML -> the {'elements': [...]} shape Overpass JSON has, so bake() takes either source."""
+    out = []
+    for el in ET.fromstring(xml_bytes):
+        if el.tag not in ('node', 'way', 'relation') or el.get('visible') == 'false': continue
+        e = {'type': el.tag, 'id': int(el.get('id'))}
+        if el.tag == 'node': e['lat'], e['lon'] = float(el.get('lat')), float(el.get('lon'))
+        elif el.tag == 'way': e['nodes'] = [int(n.get('ref')) for n in el.findall('nd')]
+        else: e['members'] = [{'type': m.get('type'), 'ref': int(m.get('ref')), 'role': m.get('role', '')} for m in el.findall('member')]
+        tags = {t.get('k'): t.get('v') for t in el.findall('tag')}
+        if tags: e['tags'] = tags
+        out.append(e)
+    return {'elements': out}
+
+def osmapi(s, w, n, e):
+    """One OSM API map call for the bbox (the API's limits: 0.25 square degrees, 50,000 nodes). If it refuses the
+    size (HTTP 400), fetch 4 tiles instead, politely spaced. Elements shared by tiles are kept once."""
+    def get(s, w, n, e):
+        req = urllib.request.Request(f'{OSMAPI}?bbox={w},{s},{e},{n}', headers={'User-Agent': UA})
+        with urllib.request.urlopen(req, timeout=180) as r: return osm_xml_to_elements(r.read())['elements']
+    print('OSM API: one map call for the bbox ...', flush=True)
+    try:
+        els = get(s, w, n, e)
+    except urllib.error.HTTPError as err:
+        if err.code != 400: raise
+        print('  too big for one call; fetching 4 tiles', flush=True)
+        ms, mw, els = (s + n) / 2, (w + e) / 2, []
+        for b in ((s, w, ms, mw), (s, mw, ms, e), (ms, w, n, mw), (ms, mw, n, e)):
+            els += get(*b); time.sleep(2)
+    seen, uniq = set(), []
+    for el in els:
+        if (el['type'], el['id']) not in seen: seen.add((el['type'], el['id'])); uniq.append(el)
+    return {'elements': uniq}
+
 def elevation_grid(proj, x0, z0, dx, dz, nx, nz):
     """Heights on a regular grid in local metres, rows along +z. Returns None if the service is unreachable."""
     pts = [proj.inv(x0 + i * dx, z0 + j * dz) for j in range(nz) for i in range(nx)]
@@ -185,6 +224,20 @@ def elevation_grid(proj, x0, z0, dx, dz, nx, nz):
         print(f'WARNING: elevation unavailable ({e}); using flat ground.', file=sys.stderr)
         return None
     return out
+
+
+def dem_grid(path):
+    """A heights_fn reading a local DEM grid written by tools/dem_crop.py (bilinear in lat/lon), instead of the
+    Open-Meteo API. Returns (heights_fn, attribution)."""
+    with open(path) as f: d = json.load(f)
+    rows, cols, h = d['rows'], d['cols'], d['h']
+    def at(lat, lon):
+        fr = min(max((d['lat0'] - lat) / d['dlat'], 0), rows - 1.001); fc = min(max((lon - d['lon0']) / d['dlon'], 0), cols - 1.001)
+        i, j = int(fr), int(fc); v, u = fr - i, fc - j
+        return (h[i * cols + j] * (1 - u) + h[i * cols + j + 1] * u) * (1 - v) + (h[(i + 1) * cols + j] * (1 - u) + h[(i + 1) * cols + j + 1] * u) * v
+    def heights(proj, x0, z0, dx, dz, nx, nz):
+        return [at(*proj.inv(x0 + i * dx, z0 + j * dz)) for j in range(nz) for i in range(nx)]
+    return heights, d['source']
 
 
 # ---- baking -------------------------------------------------------------------------------------------------------
@@ -299,7 +352,33 @@ def bake(osm, proj, bbox, name, grid, heights_fn=elevation_grid):
     terrain = make_terrain(proj, half_w, half_d, grid, heights_fn)
     return {'v': 1, 'name': name, 'center': [round(proj.lat0, 6), round(proj.lon0, 6)], 'bbox': bbox, 'credits': CREDITS,
             'terrain': terrain, 'buildings': buildings, 'paths': paths, 'areas': areas,
-            'trees': [round(v, 1) for p in trees for v in p]}
+            'trees': [round(v, 1) for p in trees for v in p], 'places': named_places(osm, nodes, ways, inside)}
+
+
+PLACE_KEYS = ('building', 'amenity', 'leisure', 'shop', 'tourism', 'historic', 'man_made', 'office', 'sport',
+              'barrier', 'entrance', 'highway', 'landuse', 'natural', 'place', 'healthcare', 'craft', 'railway')
+
+def named_places(osm, nodes, ways, inside):
+    """Every feature with a name or ref tag inside the bbox: id, name, ref, kind (key=value) and centre (x, z).
+    Feeds place banners, the map search and the OSM resolution report."""
+    def centre(el):
+        if el['type'] == 'node': return nodes.get(el['id'])
+        ids = el['nodes'] if el['type'] == 'way' else [n for m in el.get('members', []) if m['type'] == 'way' and m['ref'] in ways for n in ways[m['ref']]['nodes']]
+        pts = [nodes[i] for i in dict.fromkeys(ids) if i in nodes]
+        return (sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)) if pts else None
+    out = []
+    for el in osm['elements']:
+        t = el.get('tags', {})
+        if not (t.get('name') or t.get('ref')): continue
+        k = next((k for k in PLACE_KEYS if k in t), None)
+        if k is None or (k == 'highway' and t[k] not in ('pedestrian', 'footway')): continue
+        c = centre(el)
+        if not c or not inside(c): continue
+        p = {'id': el['type'][0] + str(el['id']), 'kind': f'{k}={t[k]}', 'x': round(c[0], 1), 'z': round(c[1], 1)}
+        if t.get('name'): p['name'] = t['name']
+        if t.get('ref'): p['ref'] = t['ref']
+        out.append(p)
+    return out
 
 
 # ---- the offline sample -------------------------------------------------------------------------------------------
@@ -362,6 +441,9 @@ def main():
     ap.add_argument('--grid', type=int, default=48, help='elevation samples per side (30-64, default 48)')
     ap.add_argument('--flat', action='store_true', help='skip elevation, flat ground')
     ap.add_argument('--demo', action='store_true', help='write the synthetic data/sample.json (no network)')
+    ap.add_argument('--source', choices=('overpass', 'osmapi'), default='overpass', help='where step 1 gets OSM data')
+    ap.add_argument('--dem', help='local DEM grid from tools/dem_crop.py instead of the Open-Meteo elevation API')
+    ap.add_argument('--reuse-osm', action='store_true', help='reuse data/raw/<name>.osm.json from an earlier run (no OSM request)')
     a = ap.parse_args()
     os.makedirs(OUT, exist_ok=True)
     if a.demo:
@@ -376,10 +458,19 @@ def main():
             s, w, n, e = lat - dlat, lon - dlon, lat + dlat, lon + dlon
         if (n - s) * (e - w) > 0.003: print('WARNING: large bbox; Overpass may time out. Try a radius of 1-2 km.', file=sys.stderr)
         proj = Proj((s + n) / 2, (w + e) / 2)
-        osm = overpass(s, w, n, e)
+        raw = os.path.join(OUT, 'raw', f'{a.name}.osm.json')  # the download, kept so a re-bake needs no new request
+        if a.reuse_osm:
+            with open(raw) as f: osm = json.load(f)
+        else:
+            osm = (osmapi if a.source == 'osmapi' else overpass)(s, w, n, e)
+            os.makedirs(os.path.dirname(raw), exist_ok=True)
+            with open(raw, 'w') as f: json.dump(osm, f, separators=(',', ':'))
         grid = max(8, min(a.grid, 64))
+        heights, dem_credit = dem_grid(a.dem) if a.dem else (elevation_grid, None)
         data = bake(osm, proj, [round(v, 6) for v in (s, w, n, e)], a.name, grid,
-                    (lambda *args: None) if a.flat else elevation_grid)
+                    (lambda *args: None) if a.flat else heights)
+        if a.flat: data['credits'] = CREDITS[:1]
+        elif dem_credit: data['credits'] = [CREDITS[0], dem_credit]
         name = a.name
     path = os.path.join(OUT, f'{name}.json')
     with open(path, 'w') as f: json.dump(data, f, separators=(',', ':'), ensure_ascii=False)

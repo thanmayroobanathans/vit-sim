@@ -1,0 +1,13 @@
+{
+ "note": "Facade colours per archetype, and per building by OSM id once researched. conf: placeholder = no photo checked yet (v0.1); v0.2 photo research replaces these with sampled colours and source links.",
+ "archetypes": {
+  "academic": { "wall": "#e3d3b5", "trim": "#f4ebda", "roof": "#b9ae9c", "conf": "placeholder" },
+  "hostel":   { "wall": "#e8d4b8", "trim": "#c9734f", "roof": "#b3a690", "conf": "placeholder" },
+  "mess":     { "wall": "#ead0a8", "trim": "#b85c3c", "roof": "#b8a88e", "conf": "placeholder" },
+  "admin":    { "wall": "#efe6d6", "trim": "#b85c3c", "roof": "#bcb2a2", "conf": "placeholder" },
+  "utility":  { "wall": "#c9c3b8", "trim": "#d8d2c6", "roof": "#a59f95", "conf": "placeholder" },
+  "shop":     { "wall": "#e8b98a", "trim": "#f4ebda", "roof": "#b0a38f", "conf": "placeholder" },
+  "sports":   { "wall": "#d9d2c4", "trim": "#f4ebda", "roof": "#9fa7ad", "conf": "placeholder" }
+ },
+ "buildings": {}
+}

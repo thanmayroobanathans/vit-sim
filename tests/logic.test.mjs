@@ -1,0 +1,107 @@
+// node --test tests/   (pure modules only: no browser, no three.js)
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { sample, sunVector, lightVector, parseTime, PRESETS as TIMES } from '../src/tod.js';
+import { buildPlaces, slug } from '../src/places.js';
+import { bootPreset, pixelRatio, autoScale, lodTier } from '../src/quality.js';
+import { stick, STICK_R } from '../src/touch.js';
+
+test('time of day: sun high at noon, low at golden hour, set by dusk; night is night', () => {
+  const up = h => sunVector(h)[1];
+  assert.ok(up(12) > 0.9, 'noon sun nearly overhead at 13 N');
+  assert.ok(up(17.3) > 0.05 && up(17.3) < 0.35, 'golden hour sun low but up');
+  assert.ok(up(TIMES.dusk) < 0, 'sun below the horizon at dusk');
+  assert.ok(sunVector(17.3)[0] < 0, 'afternoon sun is in the west (-x)');
+  assert.equal(sample(TIMES.night).night, 1);
+  assert.equal(sample(12).night, 0);
+  assert.ok(lightVector(TIMES.night)[1] > 0.5, 'night light comes from a high moon, not below the ground');
+  assert.deepEqual(sample(24.5).skyTop, sample(0.5).skyTop, 'wraps at midnight');
+  const mid = sample(10).sunTint, a = sample(8).sunTint, b = sample(12).sunTint;
+  mid.forEach((v, i) => assert.ok(v >= Math.min(a[i], b[i]) - 1e-9 && v <= Math.max(a[i], b[i]) + 1e-9, 'interpolates between keys'));
+  assert.equal(parseTime('golden'), TIMES.golden);
+  assert.equal(parseTime('7.5'), 7.5);
+  assert.equal(parseTime('25'), null);
+});
+
+const square = (cx, cz, r) => [cx - r, cz - r, cx + r, cz - r, cx + r, cz + r, cx - r, cz + r];
+const DATA = {
+  buildings: [{ id: 'w1', name: 'Silver Jubilee Tower', rings: [square(0, 0, 20)] }, { id: 'w2', name: 'K Block', rings: [square(100, 0, 10)] }],
+  areas: [{ k: 'pitch', name: 'SJT Ground', rings: [square(0, 0, 60)] }, { k: 'campus', name: 'VIT', rings: [square(0, 0, 500)] }],
+  places: [
+    { id: 'w1', kind: 'building=university', name: 'Silver Jubilee Tower', x: 0, z: 0 },
+    { id: 'w2', kind: 'building=dormitory', name: 'K Block', x: 100, z: 0 },
+    { id: 'w3', kind: 'landuse=recreation_ground', name: 'SJT Ground', x: 0, z: 0 },
+    { id: 'n4', kind: 'amenity=atm', name: 'Indian Bank', x: 200, z: 200 },
+    { id: 'n5', kind: 'barrier=gate', ref: '6', x: -200, z: 0 },
+    { id: 'n6', kind: 'building=school', name: 'Outside School', x: 900, z: 0 },
+  ],
+};
+const NAMES = { w1: { name: 'SJT · Silver Jubilee Tower', tier: 1 }, w2: { name: 'MH K · Dr. Sarvepalli Radhakrishnan', tier: 2 }, n6: { hide: true } };
+
+test('places: official names, smallest polygon wins, points by radius, hidden ones dropped', () => {
+  const P = buildPlaces(DATA, NAMES);
+  assert.equal(P.at(1, 1).name, 'SJT · Silver Jubilee Tower');   // inside the tower, which is inside the ground
+  assert.equal(P.at(40, 40).name, 'SJT Ground');                 // area matched to its place by name
+  assert.equal(P.at(205, 203).name, 'Indian Bank');              // point within radius
+  assert.equal(P.at(230, 230), null);
+  assert.equal(P.at(-200, 0).name, 'Gate 6');                    // ref-only gate
+  assert.ok(!P.list.some(p => p.name === 'Outside School'));
+});
+
+test('places: search by short name, official name or OSM name; tier 1 first', () => {
+  const P = buildPlaces(DATA, NAMES);
+  assert.equal(P.search('sjt')[0].name, 'SJT · Silver Jubilee Tower');
+  assert.equal(P.search('silver jub')[0].id, 'w1');
+  assert.equal(P.search('radhakrishnan')[0].id, 'w2');
+  assert.equal(P.search('k block')[0].id, 'w2');                 // OSM name still finds it
+  assert.equal(P.search('zzz').length, 0);
+  assert.equal(P.bySlug('sjt-silver-jubilee-tower').id, 'w1');
+  assert.equal(P.bySlug('sjt').id, 'w1');                       // a slug prefix is enough for ?at=
+  assert.equal(slug('MH K · Dr. Sarvepalli'), 'mh-k-dr-sarvepalli');
+});
+
+test('places: namesakes nearby merge into one entry; far apart ones get a compass hint', () => {
+  const D = { buildings: [{ id: 'w1', rings: [square(0, 0, 30)] }, { id: 'w2', rings: [square(50, 0, 10)] }, { id: 'w3', rings: [square(0, 600, 10)] }],
+    areas: [], places: [
+      { id: 'w1', kind: 'amenity=food_court', name: 'Food Court', x: 0, z: 0 },
+      { id: 'w2', kind: 'amenity=food_court', name: 'Food Court', x: 50, z: 0 },
+      { id: 'w3', kind: 'amenity=food_court', name: 'Food Court', x: 0, z: 600 }] };
+  const P = buildPlaces(D, {});
+  assert.deepEqual(P.search('food').map(p => p.name).sort(), ['Food Court · north', 'Food Court · south']);
+  assert.equal(P.at(50, 0).name, 'Food Court · north');          // the merged part still names where you are
+  assert.equal(P.labels.length, 2);
+});
+
+test('quality: boot preset, pixel caps, Auto steering', () => {
+  assert.equal(bootPreset('auto', true), 'low');
+  assert.equal(bootPreset('auto', false), 'high');
+  assert.equal(bootPreset('high', true), 'high');
+  assert.ok(Math.abs(pixelRatio(400, 800, 3, 'low') - 1.25) < 1e-9);            // dpr cap
+  assert.ok(pixelRatio(2560, 1440, 2, 'high') ** 2 * 2560 * 1440 <= 3.7e6 + 1); // pixel cap
+  assert.equal(autoScale(1, 40, 1000 / 30), 0.9);
+  assert.equal(autoScale(0.5, 80, 1000 / 30), 0.5);
+  assert.equal(autoScale(0.9, 10, 1000 / 30), 0.95);
+  assert.equal(autoScale(0.8, 30, 1000 / 30), 0.8);
+  assert.deepEqual([0, 119, 120, 449, 450, 2000].map(d => lodTier(d)), [0, 0, 1, 1, 2, 2]);
+});
+
+test('touch stick: dead zone, pace, run past the rim', () => {
+  assert.deepEqual(stick(2, 2), { x: 0, y: 0, run: false });
+  const half = stick(0, -STICK_R / 2);
+  assert.ok(Math.abs(half.y - 0.5) < 1e-9 && half.x === 0 && !half.run, 'thumb up = forward at half pace');
+  const full = stick(STICK_R * 2, 0);
+  assert.ok(full.x === 1 && full.run, 'far right = full pace, running');
+});
+
+import { archetype } from '../src/style.js';
+test('style: archetype rules', () => {
+  assert.equal(archetype({ kind: 'dormitory', name: 'K Block', area: 2000 }), 'hostel');
+  assert.equal(archetype({ name: 'Food Court', area: 400 }), 'mess');
+  assert.equal(archetype({ kind: 'kiosk', name: 'Quick Bites', area: 30 }), 'mess');    // food beats kiosk
+  assert.equal(archetype({ kind: 'industrial', name: 'R Block WTP HNS & Fire Pump Room', area: 300 }), 'utility');
+  assert.equal(archetype({ kind: 'sports_centre', name: "Men's Hostel Indoor Stadium", area: 3000 }), 'sports');
+  assert.equal(archetype({ name: 'Health Centre', area: 600 }), 'admin');
+  assert.equal(archetype({ name: 'Silver Jubilee Tower', area: 9000 }), 'academic');
+  assert.equal(archetype({ area: 60 }), 'utility');
+  assert.equal(archetype({ area: 900 }), 'academic');
+});

@@ -1,55 +1,51 @@
-// look.js: THE place to make the campus yours.
+// look.js: THE place the campus's look lives: the palette (from DESIGN.md) and the shared shader chunks.
 //
-// Everything visual comes from the one `palette` object below and the two shader chunks after it (two-tone light,
-// fog). The defaults are a deliberately neutral "clay model": warm white walls, pale grey roofs, soft green ground,
-// light blue sky. They exist so the starter renders; they are not a style. Before you ship, replace them with the
-// look your campus's own people describe (see README "Make it yours"): wall and roof colours researched from photos,
-// a sky and light that match the mood, maybe a different shade model entirely.
+// Sky, fog and light are not fixed colours: they come from the time-of-day table in tod.js, and applyTime(hour)
+// writes them into the shared uniforms U every frame. Every material spreads U in and ends with the same fog() call,
+// so one change here moves the whole world, and nothing pops out at distance.
 //
-// Colours are sRGB hex here; THREE.Color converts them to linear for the shaders, and every material ends with the
-// same fog() call so nothing pops out at distance.
+// Colours are sRGB hex; THREE.Color converts them to linear for the shaders.
 import * as THREE from 'three';
+import { sample, lightVector } from './tod.js';
 
 export const palette = {
-  // buildings (extruded OSM footprints)
-  wall: '#ece6dc',        // walls; each building jitters its value a little around this
-  wallJitter: 0.05,
-  roof: '#c8cbcf',        // flat roofs
-  roofPitched: '#b7bac0', // hipped and gabled roofs
-  trim: '#f7f4ee',        // parapet / cornice band
-  base: '#d6cfc3',        // base course along the ground
-  glass: '#7d8a96',       // window glass
-  // ground paint
-  ground: '#b8c6a0', grass: '#a7c487', park: '#a0c083', wood: '#86a56f', pitch: '#9cc47e',
-  water: '#8fb7cc', path: '#e6e2da', road: '#c2c2c0', steps: '#dcd8cf', paving: '#d9d5cd',
-  // trees: crowns pick one of these, then jitter hue and value per tree
-  crowns: ['#8aac6c', '#7ca266', '#97b477'], conifer: '#6f9463', trunk: '#8c7d6b',
-  // the player
-  body: '#f0ebe2', accent: '#5b7fa8',
-  // sky and light
-  skyTop: '#86b6e8', skyMid: '#b2d3f0', horizon: '#e2ebf2', horizonSun: '#f4efe4', sun: '#fff7e2',
-  sunElevation: 48, sunAzimuth: 215,     // degrees; azimuth from north, clockwise
-  sunTint: [1.0, 0.97, 0.92],             // lit = albedo * sunTint
-  shadeMul: [0.62, 0.68, 0.80],           // shade = albedo * shadeMul (cool, borrowed from the sky)
-  bounce: [0.08, 0.06, 0.04],             // warm light bounced off the ground onto walls
-  fog: [0.00022, 0.00008, 1 / 35, 0.9],   // distance density, height density, height falloff (1/m), max fog
-  fogDesat: 0.15,
+  // buildings: walls, trim and roofs come per archetype from data/vit-style.json (buildings.js); these are fallbacks
+  wall: '#e3d3b5', wallJitter: 0.05, roof: '#b9ae9c', roofPitched: '#a8735a', trim: '#f4ebda', base: '#b9a98e',
+  glass: '#4e5b66', window: '#ffc67a',
+  // ground paint: dusty dry-season grass, bare earth, warm paving
+  ground: '#b3a470', grass: '#9c9a55', park: '#8f9a52', wood: '#6d7c3c', pitch: '#a2a45c',
+  water: '#4f7f8c', path: '#cdbfa6', road: '#5b5853', steps: '#c7bba5', paving: '#bfb4a2',
+  // trees: lots of them, deep to light green, jittered per tree
+  crowns: ['#3f5a28', '#647f35', '#56702f', '#4d6a2c'], conifer: '#3e5530', trunk: '#6b5a48',
+  // the player, and the game's own accent (not VIT's colours)
+  body: '#f2e6d8', accent: '#ff7a2f',
+  fogHeight: [0.00008, 1 / 35, 0.9], fogDesat: 0.15, // height density, height falloff (1/m), max fog
 };
 
 const v3 = a => new THREE.Vector3(...a);
 const lin = hex => new THREE.Color(hex);
-const sunDir = () => {
-  const e = THREE.MathUtils.degToRad(palette.sunElevation), a = THREE.MathUtils.degToRad(palette.sunAzimuth);
-  return new THREE.Vector3(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e)); // -z is north
+
+// Shared uniforms: every material spreads these in. Values are set by applyTime().
+export const U = {
+  uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uSunTint: { value: v3([1, 1, 1]) }, uShadeMul: { value: v3([0.5, 0.5, 0.6]) },
+  uBounce: { value: v3([0.1, 0.07, 0.04]) }, uHorizon: { value: lin('#e9dcc0') }, uHorizonSun: { value: lin('#f6ecd4') },
+  uFog: { value: new THREE.Vector4(0.00022, ...palette.fogHeight) }, uFogDesat: { value: palette.fogDesat },
+  uSkyTop: { value: lin('#3f86d1') }, uSkyMid: { value: lin('#7fb2e0') }, uSunColor: { value: lin('#fff1d6') },
+  uNight: { value: 0 }, uWindow: { value: lin(palette.window) },
 };
 
-// Shared uniforms: every material spreads these in, so changing one value here changes the whole world.
-export const U = {
-  uSunDir: { value: sunDir() }, uSunTint: { value: v3(palette.sunTint) }, uShadeMul: { value: v3(palette.shadeMul) },
-  uBounce: { value: v3(palette.bounce) }, uHorizon: { value: lin(palette.horizon) }, uHorizonSun: { value: lin(palette.horizonSun) },
-  uFog: { value: new THREE.Vector4(...palette.fog) }, uFogDesat: { value: palette.fogDesat },
-  uSkyTop: { value: lin(palette.skyTop) }, uSkyMid: { value: lin(palette.skyMid) }, uSunColor: { value: lin(palette.sun) },
-};
+// Write the time-of-day table at `hour` into U. uSunDir is where the light comes from: the sun by day, a high moon
+// at night (the sky dome draws its disc there too).
+const srgb = (c, a) => c.setRGB(a[0], a[1], a[2], THREE.SRGBColorSpace);
+export function applyTime(hour) {
+  const t = sample(hour);
+  srgb(U.uSkyTop.value, t.skyTop); srgb(U.uSkyMid.value, t.skyMid); srgb(U.uHorizon.value, t.horizon);
+  srgb(U.uHorizonSun.value, t.horizonSun); srgb(U.uSunColor.value, t.sun);
+  U.uSunTint.value.set(...t.sunTint); U.uShadeMul.value.set(...t.shadeMul); U.uBounce.value.set(...t.bounce);
+  U.uFog.value.x = t.fog; U.uNight.value = t.night;
+  U.uSunDir.value.set(...lightVector(hour));
+  return t;
+}
 
 // Two-tone lighting. One sun; each fragment is lit or in shade with a tight terminator. Shade multiplies the
 // surface's own colour (it keeps its hue: red stays red, grass stays green) and never gets brighter than ~60% of lit.

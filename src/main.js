@@ -1,9 +1,12 @@
-// main.js: load one baked campus (data/<name>.json, pick it with ?data=<name>; default: the offline sample),
-// build the world in stages while the HTML loading bar moves, then run the loop.
+// main.js: load the baked campus, build the world in stages while the HTML loading bar moves, then run the loop.
 //
-// The world, in drawing terms: sky dome, terrain (one mesh + far plane), building chunks (one draw call per 250 m),
-// landmarks, tree cells (one InstancedMesh per prototype per cell), the player. Everything shares the uniforms and
-// shader chunks in look.js.
+// URL parameters (all optional):
+//   ?at=<place>     spawn at a named place (slug or prefix: ?at=sjt, ?at=mh-k) or at local metres (?at=120,-40)
+//   ?time=<t>       noon | golden | dusk | night | an hour (7.5); holds that time instead of the cycle
+//   ?q=<preset>     auto | low | high (this visit only; Settings remembers a choice)
+//   ?play           skip the title screen
+//   ?debug          window.toolkit handles: snap, step, bench, go, look, freeCam, info
+//   ?data=<name>    another baked data file (default: vit)
 import * as THREE from 'three';
 import { makeHeightField, buildTerrain } from './terrain.js';
 import { paintGround } from './ground.js';
@@ -13,22 +16,30 @@ import { buildSky } from './sky.js';
 import { createPlayer } from './player.js';
 import { installDebug } from './debug.js';
 import { LANDMARKS, buildLandmarks } from './landmarks/index.js';
-import { toPts, inside, area } from './geom.js';
+import { inside } from './geom.js';
+import { applyTime } from './look.js';
+import { PRESETS as TIMES, parseTime } from './tod.js';
+import { buildPlaces } from './places.js';
+import { PRESETS, bootPreset, pixelRatio, autoScale } from './quality.js';
+import { installTouch } from './touch.js';
+import { createMaps } from './map.js';
 
 const $ = id => document.getElementById(id);
 const bar = (p, text) => { $('bar').style.transform = `scaleX(${p})`; if (text) $('status').textContent = text; };
 const tick = () => new Promise(r => setTimeout(r, 0)); // let the bar paint between build stages
-const fail = msg => { $('status').textContent = msg; $('loading').classList.add('error'); throw new Error(msg); };
+const fail = msg => { $('status').textContent = msg; $('loading').classList.add('error'); $('loading').classList.remove('done'); throw new Error(msg); };
+const store = { get: k => { try { return localStorage.getItem(`btb.${k}`); } catch { return null; } },
+                set: (k, v) => { try { localStorage.setItem(`btb.${k}`, v); } catch { /* private mode */ } } };
 
-async function load(name) { // streamed, so the bar moves while the file downloads
-  const res = await fetch(`data/${encodeURIComponent(name)}.json`).catch(() => null);
-  if (!res || !res.ok) fail(`Could not load data/${name}.json. Run tools/fetch_campus.py first (see README).`);
+async function getJSON(url, required = true, progress = null) { // streamed, so the bar moves while it downloads
+  const res = await fetch(url).catch(() => null);
+  if (!res || !res.ok) { if (required) fail(`Could not load ${url}. Check your connection and reload.`); return null; }
   const total = +res.headers.get('Content-Length') || 0, reader = res.body.getReader(), parts = [];
   for (let got = 0; ;) {
     const { done, value } = await reader.read();
     if (done) break;
     parts.push(value); got += value.length;
-    if (total) bar(0.4 * got / total);
+    if (total && progress) progress(got / total);
   }
   return JSON.parse(await new Blob(parts).text());
 }
@@ -36,16 +47,29 @@ async function load(name) { // streamed, so the bar moves while the file downloa
 async function main() {
   const canvas = $('view');
   if (!canvas.getContext('webgl2')) fail('This needs WebGL 2. Try a recent Chrome, Firefox or Safari.');
-  const name = new URLSearchParams(location.search).get('data') || 'sample';
-  bar(0.02, `Loading ${name}`);
-  const data = await load(name);
-  const credits = data.credits || [];
-  $('credit').textContent = [...(credits.some(c => c.includes('OpenStreetMap')) ? [] : ['© OpenStreetMap contributors']), ...credits].join(' · ');
-  const slow = setTimeout(() => bar(0.6, 'Still building: big campuses take a while'), 12000);
+  const qs = new URLSearchParams(location.search), name = qs.get('data') || 'vit';
+  const touch = matchMedia('(pointer: coarse)').matches;
+  const qualityChoice = qs.get('q') || store.get('quality') || 'auto';
+  const preset = bootPreset(qualityChoice, touch), P = PRESETS[preset];
 
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  bar(0.02, 'Loading the campus map');
+  const [data, names, style] = await Promise.all([
+    getJSON(`data/${encodeURIComponent(name)}.json`, true, f => bar(0.02 + 0.4 * f)),
+    getJSON(`data/${encodeURIComponent(name)}-names.json`, false),
+    getJSON(`data/${encodeURIComponent(name)}-style.json`, false),
+  ]);
+  const credits = data.credits || [];
+  $('credit-dem').textContent = credits.filter(c => !c.includes('OpenStreetMap')).map(c => `Elevation: ${c}.`).join(' ') || 'Elevation: none (flat ground).';
+  const slow = setTimeout(() => bar(0.6, 'Still building: phones take a little longer'), 12000);
+
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: P.aa, powerPreference: 'high-performance' });
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(55, 1, 0.3, 9000);
+  canvas.addEventListener('webglcontextlost', e => { // phones drop the GPU context under memory pressure
+    e.preventDefault(); store.set('quality', 'low');
+    $('status').innerHTML = 'The graphics reset. <button id="reload">Reload on Low</button>';
+    $('loading').classList.add('error'); $('loading').classList.remove('done');
+    $('reload').addEventListener('click', () => location.reload());
+  });
 
   bar(0.45, 'Terrain and ground'); await tick();
   const field = makeHeightField(data.terrain), { heightAt } = field;
@@ -53,55 +77,164 @@ async function main() {
   scene.add(buildTerrain(field, ground.texture));
 
   bar(0.6, 'Buildings'); await tick();
-  const buildings = buildBuildings(data, heightAt, new Set(Object.keys(LANDMARKS)));
+  const buildings = buildBuildings(data, heightAt, new Set(Object.keys(LANDMARKS)), style || {});
   const landmarks = buildLandmarks(buildings.records, heightAt);
   scene.add(buildings.group, landmarks.group);
 
   bar(0.8, 'Trees and sky'); await tick();
-  const trees = buildTrees(data, heightAt, buildings, ground);
+  const trees = buildTrees(data, heightAt, buildings, ground, P.treeFar);
   const sky = buildSky();
   scene.add(trees.group, sky.mesh);
 
-  const player = createPlayer({ camera, dom: canvas, heightAt, buildings });
+  const intent = { x: 0, y: 0, run: false, lookX: 0, lookY: 0, jump: false };
+  const player = createPlayer({ camera, dom: canvas, heightAt, buildings, intent });
   scene.add(player.rig);
-  // spawn at the origin, or the nearest point outside every building (spiral search)
-  for (let k = 0, a = 0; k < 400; k++, a += 0.7) {
-    const r = k * 0.8, x = Math.cos(a) * r, z = Math.sin(a) * r;
-    if (!buildings.grid.at(x, z).some(b => inside(b.rings, x, z))) { player.go(x, z); break; }
+  const places = buildPlaces(data, names?.names || {});
+
+  // the nearest spot outside every building (spiral search), so travel never lands inside a wall
+  const solid = (x, z) => buildings.grid.at(x, z).some(b => inside(b.rings, x, z));
+  const free = (x, z) => !solid(x, z) && [0, 1, 2, 3, 4, 5, 6, 7].every(k => !solid(x + Math.cos(k * 0.785) * 2.5, z + Math.sin(k * 0.785) * 2.5));
+  // outside=true also rules out courtyards (inside a building's outer ring), so a building's spawn is in front of it
+  const enclosed = (x, z) => buildings.grid.at(x, z).some(b => inside([b.rings[0]], x, z));
+  function freeSpot(x, z, outside = false) {
+    for (let k = 0, a = 0; k < 2500; k++, a += 0.7) { const r = k * 0.6, px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r; if (free(px, pz) && !(outside && enclosed(px, pz))) return [px, pz]; }
+    return outside ? freeSpot(x, z) : [x, z];
   }
 
-  // place names: the smallest named area under the player, at most 4 times a second
-  const named = data.areas.filter(a => a.name).map(a => ({ name: a.name, rings: a.rings.map(toPts) })).map(a => ({ ...a, size: Math.abs(area(a.rings[0])) })).sort((a, b) => a.size - b.size);
-  let placeAt = 0;
-  const place = t => {
-    if (t - placeAt < 250) return; placeAt = t;
-    const p = player.pos, b = buildings.grid.at(p.x, p.z).find(b => b.name && inside(b.rings, p.x, p.z));
-    $('place').textContent = b?.name || named.find(a => inside(a.rings, p.x, p.z))?.name || '';
-  };
+  // ---- HUD: banners when entering a named place, the label under the minimap
+  let bannerTimer = 0, current = null, placeAt = 0;
+  function banner(p) {
+    if (!p) return;
+    $('banner').querySelector('.b-kind').textContent = p.tier === 1 ? 'Landmark' : p.kind;
+    $('banner').querySelector('.b-name').textContent = p.name;
+    $('banner').classList.add('on'); clearTimeout(bannerTimer);
+    bannerTimer = setTimeout(() => $('banner').classList.remove('on'), 3500);
+  }
+  function updatePlace(now, force = false) {
+    if (!force && now - placeAt < 250) return; placeAt = now;
+    const p = places.at(player.pos.x, player.pos.z);
+    if (p !== current) { current = p; $('where').textContent = p?.name || ''; if (p) banner(p); }
+  }
+  // the most open direction from (x, z): the longest clear line (up to 60 m) of 16, so the camera never faces a wall
+  function openYaw(x, z) {
+    let best = 0, yaw = 0;
+    for (let k = 0; k < 16; k++) {
+      const a = k * Math.PI / 8, dx = -Math.sin(a), dz = -Math.cos(a); // yaw a looks along (-sin a, -cos a)
+      let d = 2; while (d < 60 && !solid(x + dx * d, z + dz * d)) d += 2;
+      if (d > best) { best = d; yaw = a; }
+    }
+    return yaw;
+  }
+  function travel(x, z, p = null) {
+    const building = p?.rings && solid(p.x, p.z) || enclosed(x, z);
+    let [fx, fz] = freeSpot(x, z, building);
+    if (building) { // step back (up to 18 m) so the whole front is in view, stopping short of anything behind us
+      const d = Math.hypot(fx - x, fz - z) || 1, ux = (fx - x) / d, uz = (fz - z) / d;
+      for (let k = 0; k < 9 && free(fx + ux * 2, fz + uz * 2) && !enclosed(fx + ux * 2, fz + uz * 2); k++) { fx += ux * 2; fz += uz * 2; }
+    }
+    // a building: look at it from outside (yaw a looks along (-sin a, -cos a)); open ground: the most open way
+    player.go(fx, fz); player.look(building ? Math.atan2(fx - x, fz - z) : openYaw(fx, fz)); current = null; updatePlace(performance.now(), true);
+    if (p && current !== p) banner(p); // a point place next to where we landed
+  }
 
+  const maps = createMaps({ data, places, player, travel,
+    els: { mini: $('mini'), full: $('mapview'), fullCanvas: $('mapcanvas'), search: $('search'), results: $('results') } });
+  $('btn-map').addEventListener('click', () => maps.show(true));
+  $('map-close').addEventListener('click', () => maps.show(false));
+  if (touch) { $('touch').hidden = false; installTouch($('touch'), intent, { onMap: () => maps.show(true) }); $('hint').hidden = true; }
+
+  // ---- spawn: ?at=, else the plaza inside the main gate, looking into campus
+  const at = qs.get('at'), xy = at && at.split(',').map(Number);
+  const spawn = xy && xy.length === 2 && xy.every(Number.isFinite) ? { x: xy[0], z: xy[1] } : (at && places.bySlug(at)) || places.bySlug('main-gate-fountain') || { x: 0, z: 0 };
+  travel(spawn.x, spawn.z, spawn.name ? spawn : null);
+
+  // ---- time of day: the cycle runs one game hour per real minute; Settings or ?time= can hold a preset hour
+  const fixed = parseTime(qs.get('time'));
+  let timeChoice = fixed !== null ? 'fixed' : store.get('time') || 'cycle', hour = fixed ?? (timeChoice in TIMES ? TIMES[timeChoice] : 9.5);
+  const setTime = v => { timeChoice = v; store.set('time', v); if (v in TIMES) hour = TIMES[v]; syncSettings(); };
+
+  // ---- settings and title screens
+  function syncSettings() {
+    for (const seg of document.querySelectorAll('.seg')) {
+      const cur = seg.dataset.setting === 'quality' ? qualityChoice : timeChoice;
+      for (const b of seg.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.v === cur));
+    }
+  }
+  document.querySelectorAll('.seg button').forEach(b => b.addEventListener('click', () => {
+    const k = b.parentElement.dataset.setting;
+    if (k === 'time') setTime(b.dataset.v);
+    else if (b.dataset.v !== qualityChoice) { store.set('quality', b.dataset.v); qs.delete('q'); location.search = qs.toString(); }
+  }));
+  syncSettings();
+  let playing = false, settingsFrom = null;
+  const screen = id => { for (const s of ['title', 'settings', 'credits']) $(s).hidden = s !== id; };
+  const play = () => { playing = true; screen(null); $('hud').hidden = false; canvas.focus(); updatePlace(performance.now(), true); };
+  $('btn-play').addEventListener('click', play);
+  $('btn-title-settings').addEventListener('click', () => { settingsFrom = 'title'; screen('settings'); });
+  $('btn-settings').addEventListener('click', () => { settingsFrom = null; screen('settings'); });
+  $('settings-back').addEventListener('click', () => screen(settingsFrom));
+  $('btn-credits').addEventListener('click', () => screen('credits'));
+  $('credits-back').addEventListener('click', () => screen('title'));
+  addEventListener('keydown', e => {
+    if (e.target.closest?.('input')) return;
+    if (e.code === 'KeyM' && playing) maps.toggle();
+    if (e.code === 'Escape') { if (maps.isOpen()) maps.show(false); else if (!$('settings').hidden) $('settings-back').click(); }
+  });
+
+  // title flyover: a slow orbit over the campus at golden hour (unless ?time= says otherwise)
+  const fly = { a: 0.6, r: 480, h: 150 };
+  function flyover(dt) {
+    fly.a += dt * 0.035;
+    camera.position.set(Math.cos(fly.a) * fly.r, heightAt(0, 0) + fly.h, Math.sin(fly.a) * fly.r * 0.7);
+    camera.lookAt(0, 20, 0);
+    if (Math.abs(camera.fov - 50) > 0.05) { camera.fov = 50; camera.updateProjectionMatrix(); }
+  }
+
+  // ---- size and Auto quality
+  let scale = 1, winMs = 0, winN = 0;
   const resize = () => {
     const w = innerWidth || 1280, h = innerHeight || 800; // a hidden pane can report 0x0
+    renderer.setPixelRatio(pixelRatio(w, h, devicePixelRatio || 1, preset, scale));
     renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix();
   };
   addEventListener('resize', resize); resize();
+  function auto(ms) {
+    if (qualityChoice !== 'auto') return;
+    winMs += ms; winN++;
+    if (winMs < 2000) return;
+    const next = autoScale(scale, winMs / winN, P.targetMs); winMs = winN = 0;
+    if (next !== scale) { scale = next; resize(); }
+  }
 
   const frame = dt => {
-    player.update(dt);
+    if (timeChoice === 'cycle') hour = (hour + dt / 60) % 24;
+    applyTime(playing || fixed !== null ? hour : TIMES.golden);
     const fc = window.toolkit?.freeCam; // debug: a free camera { pos: [x, y, z], at: [x, y, z] }
+    if (playing) { if (!maps.isOpen()) player.update(dt); } else flyover(dt);
     if (fc) { camera.position.set(...fc.pos); camera.lookAt(...fc.at); }
     sky.update(camera.position); trees.update(camera.position);
-    place(performance.now());
+    if (playing) {
+      const now = performance.now();
+      updatePlace(now); maps.drawMini(now);
+      const h = Math.floor(hour), m = Math.floor((hour - h) * 60);
+      $('clock').textContent = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+    }
     renderer.render(scene, camera);
   };
-  const info = { name, buildings: buildings.stats, landmarks: landmarks.stats, trees: trees.stats };
-  installDebug({ renderer, frame, player, heightAt, info });
-  console.info('toolkit: built', info);
+  const info = { name, preset, buildings: buildings.stats, landmarks: landmarks.stats, trees: trees.stats, places: places.list.length };
+  if (qs.has('debug')) {
+    installDebug({ renderer, frame, player, heightAt, info });
+    const r = renderer.info; // for the qa-release canvas inspector
+    Object.defineProperty(window, '__THREE_GAME_DIAGNOSTICS__', { get: () => ({ renderer: { calls: r.render.calls, triangles: r.render.triangles, geometries: r.memory.geometries, textures: r.memory.textures } }) });
+  }
+  console.info('built', info);
 
   let last = performance.now();
-  renderer.setAnimationLoop(t => { frame(Math.min(0.1, (t - last) / 1000)); last = t; });
+  renderer.setAnimationLoop(t => { const ms = t - last; last = t; auto(ms); frame(Math.min(0.1, ms / 1000)); });
   clearTimeout(slow);
   bar(1, '');
   $('loading').classList.add('done');
+  if (qs.has('play')) play(); else screen('title');
 }
 
 main().catch(e => { console.error(e); if (!$('loading').classList.contains('error')) fail(`Something went wrong: ${e.message}`); });

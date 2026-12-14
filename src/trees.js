@@ -1,6 +1,6 @@
 // trees.js: instanced trees.
 //
-// Two low-poly prototypes (a round broadleaf and a conifer), each one merged geometry. Trees are grouped into 250 m
+// Two low-poly prototypes (a round broadleaf and a conifer), each one merged geometry in three detail tiers. Trees are grouped into 250 m
 // cells with one InstancedMesh per prototype per cell, so whole cells frustum-cull and far cells switch off. Each
 // tree gets its own scale, rotation, hue and value (instanceColor), so a grove never looks stamped.
 //
@@ -11,8 +11,9 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { palette, solidMaterial } from './look.js';
 import { toPts, inside, rng } from './geom.js';
+import { lodTier } from './quality.js';
 
-const CELL = 250, FAR = 1600;
+const CELL = 250;
 
 // color = per-vertex shade; aTint = how much the per-tree colour applies (crown 1, trunk 0)
 function part(geo, color, tint, smoothFrom = null) {
@@ -33,17 +34,21 @@ function part(geo, color, tint, smoothFrom = null) {
   return geo;
 }
 
+// Three detail tiers per prototype (near, mid, far): fewer crown facets, then a lone crown with no trunk.
 function prototypes() {
   const trunk = new THREE.Color(palette.trunk), white = new THREE.Color(1, 1, 1);
-  const stem = h => part(new THREE.CylinderGeometry(0.14, 0.22, h, 6).translate(0, h / 2, 0), trunk, 0);
-  const blob = (r, x, y, z) => part(new THREE.IcosahedronGeometry(r, 1).scale(1, 0.85, 1).translate(x, y, z), white, 1, new THREE.Vector3(0, 4.0, 0));
-  const broad = mergeGeometries([stem(3.2), blob(2.5, 0, 4.4, 0), blob(1.7, 1.3, 3.6, 0.6), blob(1.6, -1.1, 3.8, -0.7)]);
-  const cone = (r, h, y) => part(new THREE.ConeGeometry(r, h, 7).translate(0, y, 0), white, 1);
-  const conifer = mergeGeometries([stem(2), cone(2.2, 3.6, 3.2), cone(1.7, 3.0, 5.0), cone(1.1, 2.4, 6.7)]);
-  return [broad, conifer];
+  const stem = (h, seg) => part(new THREE.CylinderGeometry(0.14, 0.22, h, seg).translate(0, h / 2, 0), trunk, 0);
+  const blob = (r, x, y, z, d) => part(new THREE.IcosahedronGeometry(r, d).scale(1, 0.85, 1).translate(x, y, z), white, 1, new THREE.Vector3(0, 4.0, 0));
+  const broad = d => [stem(3.2, d ? 6 : 4), blob(2.5, 0, 4.4, 0, d), blob(1.7, 1.3, 3.6, 0.6, d), blob(1.6, -1.1, 3.8, -0.7, d)];
+  const cone = (r, h, y, seg) => part(new THREE.ConeGeometry(r, h, seg).translate(0, y, 0), white, 1);
+  const conifer = seg => [stem(2, seg > 5 ? 6 : 4), cone(2.2, 3.6, 3.2, seg), cone(1.7, 3.0, 5.0, seg), cone(1.1, 2.4, 6.7, seg)];
+  return [
+    [mergeGeometries(broad(1)), mergeGeometries(broad(0)), blob(3.0, 0.1, 4.2, 0, 0)],
+    [mergeGeometries(conifer(7)), mergeGeometries(conifer(5)), cone(2.3, 7.2, 4.6, 5)],
+  ];
 }
 
-export function buildTrees(data, heightAt, buildings, ground) {
+export function buildTrees(data, heightAt, buildings, ground, far = 1600) { // far: draw distance (quality preset)
   const r = rng(42), pts = [];
   const inBuilding = (x, z) => buildings.grid.at(x, z).some(b => inside(b.rings, x, z));
   const free = (x, z) => !ground.blocked(x, z) && ![[0, 0], [2.5, 0], [-2.5, 0], [0, 2.5], [0, -2.5]].some(([a, b]) => inBuilding(x + a, z + b));
@@ -78,19 +83,28 @@ export function buildTrees(data, heightAt, buildings, ground) {
   let triangles = 0;
   for (const lists of cells.values()) lists.forEach((list, kind) => {
     if (!list.length) return;
-    const mesh = new THREE.InstancedMesh(protos[kind], material, list.length);
+    const [near, ...rest] = protos[kind].map(g => new THREE.InstancedMesh(g, material, list.length));
     list.forEach(([x, z], i) => {
       const s = 0.75 + r() * 0.55;
       q.setFromAxisAngle(up, r() * Math.PI * 2);
       m4.compose(new THREE.Vector3(x, heightAt(x, z) - 0.15, z), q, new THREE.Vector3(s, s * (0.9 + r() * 0.25), s));
-      mesh.setMatrixAt(i, m4);
+      near.setMatrixAt(i, m4);
       col.copy(kind ? conifer : crowns[Math.floor(r() * crowns.length)]).offsetHSL((r() - 0.5) * 0.04, (r() - 0.5) * 0.08, (r() - 0.5) * 0.06);
-      mesh.setColorAt(i, col);
+      near.setColorAt(i, col);
     });
-    mesh.computeBoundingSphere();
-    triangles += list.length * protos[kind].attributes.position.count / 3;
-    group.add(mesh);
+    near.computeBoundingSphere();
+    const tiers = [near, ...rest];
+    for (const m of rest) { m.instanceMatrix = near.instanceMatrix; m.instanceColor = near.instanceColor; m.boundingSphere = near.boundingSphere; } // one buffer for all tiers
+    tiers.forEach(m => { m.userData.tiers = tiers; group.add(m); });
+    triangles += list.length * protos[kind][0].attributes.position.count / 3;
   });
-  const update = cam => { for (const m of group.children) m.visible = m.boundingSphere.center.distanceTo(cam) - m.boundingSphere.radius < FAR; };
+  // each cell shows one tier, by distance; past `far` it is hidden
+  const update = cam => {
+    for (const m of group.children) {
+      const t = m.userData.tiers; if (m !== t[0]) continue;
+      const d = t[0].boundingSphere.center.distanceTo(cam) - t[0].boundingSphere.radius, k = d < far ? lodTier(d) : -1;
+      t.forEach((x, i) => { x.visible = i === k; });
+    }
+  };
   return { group, update, stats: { trees: pts.length, drawCalls: group.children.length, triangles } };
 }

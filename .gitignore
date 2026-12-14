@@ -1,3 +1,4 @@
 .snaps/
 __pycache__/
 graphify-out/
+data/raw/

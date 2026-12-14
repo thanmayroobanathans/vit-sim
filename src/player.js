@@ -1,7 +1,8 @@
 // player.js: a simple character and a third-person camera.
 //
 // - WASD / arrows to walk (relative to where the camera looks), Shift to sprint, Space to jump. Click the canvas for
-//   pointer lock, then the mouse turns the camera.
+//   pointer lock, then the mouse turns the camera. Touch (touch.js) writes the same intents into `intent`: a stick
+//   vector { x, y } with its own pace, run, look deltas in px, and jump.
 // - Collision is 2D against building footprints (cheap, exact enough), plus terrain height from heightAt(), so the
 //   player walks on the same surface the GPU draws.
 // - The step phase advances by distance walked, not by time, so the feet never slide whatever the speed.
@@ -15,7 +16,7 @@ import { inside, closest } from './geom.js';
 
 const R = 0.35, WALK = 4.2, SPRINT = 9, STRIDE = 1.5, DIST = 4.5, EYE = 1.55;
 
-export function createPlayer({ camera, dom, heightAt, buildings }) {
+export function createPlayer({ camera, dom, heightAt, buildings, intent = { x: 0, y: 0, run: false, lookX: 0, lookY: 0, jump: false } }) {
   const pos = new THREE.Vector3(0, heightAt(0, 0), 0);
   const st = { yaw: 0, camYaw: 0, camPitch: -0.18, vy: 0, ground: true, phase: 0, camDist: DIST, sprint: false };
   const keys = new Set();
@@ -33,7 +34,10 @@ export function createPlayer({ camera, dom, heightAt, buildings }) {
   rig.add(body, ...feet);
 
   // ---- input
-  addEventListener('keydown', e => { keys.add(e.code); if (e.code === 'Space' && st.ground) { st.vy = 5; st.ground = false; } });
+  addEventListener('keydown', e => {
+    if (e.target.closest?.('input, textarea, select')) return; // typing in the map search is not walking
+    keys.add(e.code); if (e.code === 'Space' && st.ground) { st.vy = 5; st.ground = false; }
+  });
   addEventListener('keyup', e => keys.delete(e.code));
   addEventListener('blur', () => keys.clear());
   dom.addEventListener('click', () => dom.requestPointerLock?.());
@@ -72,9 +76,21 @@ export function createPlayer({ camera, dom, heightAt, buildings }) {
     if (keys.has('KeyD') || keys.has('ArrowRight')) move.add(right);
     if (keys.has('KeyA') || keys.has('ArrowLeft')) move.sub(right);
     st.sprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
+    let pace = 1;
+    if (move.lengthSq() > 0) move.normalize();
+    else if (intent.x || intent.y) { // touch stick: deflection is pace
+      move.addScaledVector(fwd, intent.y).addScaledVector(right, intent.x);
+      pace = Math.min(1, move.length()); move.normalize(); st.sprint = intent.run;
+    }
+    if (intent.lookX || intent.lookY) { // touch look, in px
+      st.camYaw -= intent.lookX * 0.006;
+      st.camPitch = Math.min(0.9, Math.max(-1.2, st.camPitch - intent.lookY * 0.006));
+      intent.lookX = intent.lookY = 0;
+    }
+    if (intent.jump) { intent.jump = false; if (st.ground) { st.vy = 5; st.ground = false; } }
     const x0 = pos.x, z0 = pos.z;
     if (move.lengthSq() > 0) {
-      move.normalize().multiplyScalar((st.sprint ? SPRINT : WALK) * dt);
+      move.multiplyScalar((st.sprint ? SPRINT : WALK) * pace * dt);
       pos.add(move);
       const want = Math.atan2(-move.x, -move.z); // turn toward where it walks
       st.yaw += Math.atan2(Math.sin(want - st.yaw), Math.cos(want - st.yaw)) * Math.min(1, dt * 12);

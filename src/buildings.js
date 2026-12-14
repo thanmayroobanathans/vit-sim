@@ -11,6 +11,7 @@
 import * as THREE from 'three';
 import { U, LIGHT, FOG, palette } from './look.js';
 import { toPts, hash, area, Grid } from './geom.js';
+import { archetype } from './style.js';
 
 const CHUNK = 250;
 const SMALL = new Set(['house', 'detached', 'semidetached_house', 'terrace', 'bungalow', 'shed', 'garage', 'hut', 'cabin']);
@@ -115,11 +116,11 @@ function pitchedRoof(B, box, shape, eave, rise, wallCol, roofCol, base) {
   }
 }
 
-export function buildBuildings(data, heightAt, skip = new Set()) {
+// styles: data/vit-style.json ({ archetypes: { name: { wall, trim, roof } }, buildings: { osmId: {...} } }).
+export function buildBuildings(data, heightAt, skip = new Set(), styles = {}) {
   const chunks = new Map(), grid = new Grid(16), records = [];
   let extruded = 0;
-  const wallBase = new THREE.Color(palette.wall), hsl = {};
-  wallBase.getHSL(hsl);
+  const hsl = {};
   for (const b of data.buildings) {
     const rings = b.rings.map(toPts), outer = rings[0];
     // level pad: median ground along the outline (sampled every ~4 m)
@@ -132,7 +133,9 @@ export function buildBuildings(data, heightAt, skip = new Set()) {
     const base = g[g.length >> 1], foot = g[0] - 0.6, top = base + b.h;
     let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
     for (const [x, z] of outer) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); }
-    const rec = { id: b.id, name: b.name, rings, base, top, h: b.h, box: [x0, z0, x1, z1] };
+    const arch = archetype({ kind: b.kind, name: b.name, area: Math.abs(area(outer)) });
+    const st = { ...palette, ...styles.archetypes?.[arch], ...styles.buildings?.[b.id] };
+    const rec = { id: b.id, name: b.name, rings, base, top, h: b.h, box: [x0, z0, x1, z1], arch };
     records.push(rec);
     grid.add(rec, x0, z0, x1, z1);
     if (skip.has(b.id)) continue;
@@ -141,7 +144,9 @@ export function buildBuildings(data, heightAt, skip = new Set()) {
     const key = `${Math.floor((x0 + x1) / 2 / CHUNK)},${Math.floor((z0 + z1) / 2 / CHUNK)}`;
     if (!chunks.has(key)) chunks.set(key, new Batch());
     const B = chunks.get(key), j = hash(b.id);
+    new THREE.Color(st.wall).getHSL(hsl);
     const wall = new THREE.Color().setHSL(hsl.h, hsl.s, hsl.l + (j - 0.5) * 2 * palette.wallJitter).toArray();
+    const facade = 1 + 0.4 * j; // facade kind 1..1.4: the fraction carries a per-building seed for lit windows
     // facade grammar: floor height from levels, window size and rhythm varied per building
     const small = SMALL.has(b.kind), fh = b.lv ? Math.min(5, Math.max(2.8, (b.h - 1.5) / b.lv)) : small ? 2.9 : 3.6;
     const ww = small ? 1.0 : 1.2 + hash(b.id + 'w') * 0.8, style = [fh, ww, ww + (small ? 1.8 : 1.1 + hash(b.id + 'b') * 1.4), 0];
@@ -150,19 +155,19 @@ export function buildBuildings(data, heightAt, skip = new Set()) {
     const pitched = box && rings.length === 1 && area(outer) / box[6] > 0.72;
     if (pitched) {
       const rise = Math.min(box[5] / 2 * Math.tan(THREE.MathUtils.degToRad(small ? 35 : 28)), b.h * 0.45), eave = top - rise;
-      for (const r of rings) walls(B, r, foot, eave, base, eave - base, wall, 1, style);
+      for (const r of rings) walls(B, r, foot, eave, base, eave - base, wall, facade, style);
       pitchedRoof(B, box, b.roof, eave, rise, wall, rgb(palette.roofPitched, 0.92 + j * 0.16), base);
     } else if (area(outer) > 80) { // flat roof with a 0.7 m parapet
-      const par = top + 0.7, trim = rgb(palette.trim), ins = rings.map(r => inset(r, 0.3));
-      for (const r of rings) walls(B, r, foot, par, base, par - base, wall, 1, style);
+      const par = top + 0.7, trim = rgb(st.trim), ins = rings.map(r => inset(r, 0.3));
+      for (const r of rings) walls(B, r, foot, par, base, par - base, wall, facade, style);
       for (const r of ins) walls(B, [...r].reverse(), top, par, base, 0, trim, 2, NO_STYLE); // inner face, facing the roof
       rings.forEach((r, k) => { const s = ins[k]; // parapet top
         for (let i = 0; i < r.length; i++) { const n = (i + 1) % r.length;
           B.quad([[r[i][0], par, r[i][1]]], [[r[n][0], par, r[n][1]]], [[s[n][0], par, s[n][1]]], [[s[i][0], par, s[i][1]]], [0, 1, 0], trim); } });
-      cap(B, ins, top, rgb(palette.roof, 0.94 + j * 0.12));
+      cap(B, ins, top, rgb(st.roof, 0.94 + j * 0.12));
     } else {
-      for (const r of rings) walls(B, r, foot, top, base, top - base, wall, 1, style);
-      cap(B, rings, top, rgb(palette.roof));
+      for (const r of rings) walls(B, r, foot, top, base, top - base, wall, facade, style);
+      cap(B, rings, top, rgb(st.roof));
     }
   }
 
@@ -187,10 +192,10 @@ function buildingMaterial() {
         gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
       }`,
     fragmentShader: /* glsl */`${LIGHT}${FOG}
-      uniform vec3 uTrim, uBase, uGlass, uSkyMid;
+      uniform vec3 uTrim, uBase, uGlass, uSkyMid, uWindow; uniform float uNight;
       varying vec3 vWorld, vN, vCol; varying vec4 vFac, vStyle;
       void main() {
-        vec3 n = normalize(vN), col = vCol;
+        vec3 n = normalize(vN), col = vCol, emit = vec3(0.0);
         float u = vFac.x, v = vFac.y, top = vFac.z, kind = vFac.w;
         if (kind > 0.5) {
           float fw = max(fwidth(u), fwidth(v)) + 1e-4;
@@ -209,9 +214,15 @@ function buildingMaterial() {
             vec3 near = mix(mix(col, uTrim, frame), g, glass);
             vec3 far = mix(col, uGlass, on * ww * wh / (bay * fh) * 0.8);  // the average a distant facade reads as
             col = mix(far, near, detail);
+            // night: about half the windows lit, chosen per window from the floor, bay and building seed (no sin hash)
+            float seed = (kind - 1.0) * 2.5;
+            float pick = fract(fl * 0.6180339 + floor(u / bay) * 0.7548776 + seed * 13.17 + fl * floor(u / bay) * 0.0123);
+            float litNear = glass * step(0.45, pick), litFar = on * ww * wh / (bay * fh) * 0.55;
+            emit = uWindow * uNight * mix(litFar, litNear, detail) * 1.4;
           }
         }
-        gl_FragColor = vec4(fog(twoTone(col, n, 1.0), vWorld), 1.0);
+        float fade = clamp(1.0 - length(vWorld - cameraPosition) / 2500.0, 0.25, 1.0); // lit windows survive the fog
+        gl_FragColor = vec4(fog(twoTone(col, n, 1.0), vWorld) + emit * fade, 1.0);
         #include <colorspace_fragment>
       }`,
   });

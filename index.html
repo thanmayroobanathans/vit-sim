@@ -2,39 +2,163 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Campus</title>
-<!-- three.js from a pinned CDN through an import map: plain ES modules, no build step. Vendor it locally to ship. -->
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#16120e">
+<title>Before the Bell</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%277%27 fill=%27%23241e18%27/%3E%3Ccircle cx=%2716%27 cy=%2716%27 r=%278%27 fill=%27none%27 stroke=%27%23ff7a2f%27 stroke-width=%273%27/%3E%3Cpath d=%27M16 11v5l3 2%27 stroke=%27%23ff7a2f%27 stroke-width=%272.5%27 fill=%27none%27 stroke-linecap=%27round%27/%3E%3C/svg%3E">
+<!-- three.js r170, vendored (MIT, vendor/three/LICENSE). Plain ES modules through an import map: no build step. -->
 <script type="importmap">
 { "imports": {
-  "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
-  "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
+  "three": "./vendor/three/three.module.min.js",
+  "three/addons/": "./vendor/three/addons/"
 } }
 </script>
 <style>
-  /* Deliberately plain. Pick your own font, colours and panel style (README: "Make it yours"). */
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #dfe8f0; font: 13px/1.4 system-ui, sans-serif; color: #222; }
-  canvas { display: block; width: 100%; height: 100%; outline: none; }
-  /* The loading screen is plain HTML so it paints before any JavaScript runs. */
-  #loading { position: fixed; inset: 0; display: grid; place-content: center; gap: 12px; background: #dfe8f0; transition: opacity .6s; }
+  :root { --ink: #fff5ea; --accent: #ff7a2f; --glass: rgba(16, 14, 12, 0.78); --line: rgba(255, 245, 234, 0.16);
+          --sat: env(safe-area-inset-top); --sab: env(safe-area-inset-bottom); --sal: env(safe-area-inset-left); --sar: env(safe-area-inset-right); }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #16120e; color: var(--ink);
+               font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-tap-highlight-color: transparent; }
+  canvas#view { display: block; width: 100%; height: 100%; outline: none; touch-action: none; }
+  button { font: inherit; color: var(--ink); background: rgba(255, 245, 234, 0.08); border: 1px solid var(--line); border-radius: 6px;
+           padding: 10px 16px; cursor: pointer; min-height: 44px; }
+  button:hover { background: rgba(255, 245, 234, 0.16); } button:active { transform: translateY(1px); }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #1a0f06; font-weight: 700; }
+  [hidden] { display: none !important; }
+
+  /* loading: plain HTML so it paints before any JavaScript */
+  #loading { position: fixed; inset: 0; z-index: 50; display: grid; place-content: center; gap: 14px; background: #16120e; transition: opacity .6s; }
   #loading.done { opacity: 0; pointer-events: none; }
-  #loading .track { width: 240px; height: 3px; background: rgb(0 0 0 / .12); overflow: hidden; }
-  #bar { height: 100%; background: #333; transform-origin: 0 50%; transform: scaleX(0); transition: transform .3s; }
+  #loading .mark { font-size: 22px; font-weight: 800; letter-spacing: .02em; text-align: center; }
+  #loading .track { width: 260px; height: 3px; background: rgba(255, 245, 234, .12); overflow: hidden; }
+  #bar { height: 100%; background: var(--accent); transform-origin: 0 50%; transform: scaleX(0); transition: transform .3s; }
   #status { min-height: 1.4em; text-align: center; opacity: .7; max-width: 320px; }
-  #loading.error #status { opacity: 1; }
-  .hud { position: fixed; padding: 6px 10px; background: rgb(255 255 255 / .6); border-radius: 4px; pointer-events: none; }
-  #place { top: 12px; left: 50%; transform: translateX(-50%); font-size: 15px; }
-  #place:empty { display: none; }
-  #hint { left: 12px; bottom: 12px; opacity: .8; }
-  #credit { right: 0; bottom: 0; border-radius: 4px 0 0 0; font-size: 11px; }
+  #loading.error #status { opacity: 1; color: #ffb38a; }
+
+  /* HUD: the wrapper never takes pointer events; only real controls do */
+  #hud { position: fixed; inset: 0; pointer-events: none; z-index: 10; }
+  #mini-wrap { position: absolute; top: calc(12px + var(--sat)); left: calc(12px + var(--sal)); width: 150px; }
+  #mini { width: 150px; height: 150px; border-radius: 50%; border: 2px solid rgba(255, 245, 234, .55); box-shadow: 0 4px 18px rgba(0,0,0,.35); display: block; }
+  #where { margin-top: 6px; font-size: 13px; font-weight: 600; text-align: center; text-shadow: 0 1px 3px rgba(0,0,0,.8); min-height: 1.3em; }
+  #topright { position: absolute; top: calc(12px + var(--sat)); right: calc(12px + var(--sar)); display: flex; gap: 8px; align-items: center; }
+  #topright button { pointer-events: auto; background: var(--glass); width: 44px; padding: 0; display: grid; place-items: center; }
+  #topright svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+  #clock { font-variant-numeric: tabular-nums; font-weight: 600; background: var(--glass); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; min-width: 52px; text-align: center; }
+  #banner { position: absolute; top: calc(22px + var(--sat)); left: 50%; transform: translate(-50%, -8px); opacity: 0; transition: opacity .5s, transform .5s;
+            text-align: center; max-width: min(70vw, 560px); }
+  #banner.on { opacity: 1; transform: translate(-50%, 0); }
+  #banner .b-kind { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--accent); font-weight: 700; text-shadow: 0 1px 3px rgba(0,0,0,.8); }
+  #banner .b-name { font-size: clamp(20px, 3.2vw, 30px); font-weight: 800; text-shadow: 0 2px 10px rgba(0,0,0,.7); }
+  #hint { position: absolute; left: 50%; bottom: calc(14px + var(--sab)); transform: translateX(-50%); font-size: 13px; opacity: .85;
+          background: var(--glass); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; white-space: nowrap; }
+  #credit { position: absolute; right: calc(6px + var(--sar)); bottom: calc(4px + var(--sab)); font-size: 10px; opacity: .75; text-shadow: 0 1px 2px #000; }
+
+  /* touch controls */
+  #touch { position: fixed; inset: 0; z-index: 9; }
+  .t-zone { position: absolute; top: 0; bottom: 0; touch-action: none; }
+  .t-left { left: 0; width: 45%; } .t-right { right: 0; width: 55%; }
+  .t-stick { position: absolute; left: -60px; top: -60px; width: 120px; height: 120px; border-radius: 50%; border: 2px solid rgba(255,245,234,.45); background: rgba(16,14,12,.25); pointer-events: none; }
+  .t-stick.run { border-color: var(--accent); }
+  .t-knob { position: absolute; left: 36px; top: 36px; width: 48px; height: 48px; border-radius: 50%; background: rgba(255,245,234,.7); }
+  .t-btn { position: absolute; width: 64px; height: 64px; border-radius: 50%; padding: 0; background: var(--glass); display: grid; place-items: center; touch-action: none; }
+  .t-btn svg { width: 28px; height: 28px; fill: currentColor; }
+  .t-jump { right: calc(20px + var(--sar)); bottom: calc(28px + var(--sab)); }
+  .t-map { right: calc(96px + var(--sar)); bottom: calc(28px + var(--sab)); width: 52px; height: 52px; }
+
+  /* full map */
+  #mapview { position: fixed; inset: 0; z-index: 20; background: #2a241d; display: grid; grid-template-columns: 1fr 320px; }
+  #mapcanvas { width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+  #mapside { background: var(--glass); border-left: 1px solid var(--line); display: flex; flex-direction: column; padding: calc(12px + var(--sat)) calc(12px + var(--sar)) calc(12px + var(--sab)) 12px; gap: 10px; min-height: 0; }
+  #mapside .row { display: flex; gap: 8px; }
+  #search { flex: 1; min-width: 0; font: inherit; color: var(--ink); background: rgba(255,245,234,.08); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; }
+  #results { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; min-height: 0; }
+  #results button { width: 100%; text-align: left; display: flex; justify-content: space-between; gap: 10px; border: 0; border-radius: 4px; background: transparent; padding: 8px 10px; min-height: 40px; }
+  #results button:hover, #results button:focus-visible { background: rgba(255,245,234,.1); }
+  .r-name { font-weight: 600; } .r-kind { opacity: .6; font-size: 12px; white-space: nowrap; }
+  #maphelp { font-size: 12px; opacity: .65; }
+  @media (max-width: 720px), (max-height: 480px) and (orientation: landscape) {
+    #mapview { grid-template-columns: 1fr; grid-template-rows: 1fr 42%; }
+    #mapside { border-left: 0; border-top: 1px solid var(--line); padding-top: 10px; }
+  }
+  /* phones: a smaller minimap, and the banner drops below the top-right buttons */
+  @media (max-width: 560px) {
+    #mini-wrap { width: 112px; } #mini { width: 112px; height: 112px; } #where { font-size: 12px; }
+    #banner { top: calc(78px + var(--sat)); left: calc(50% + 62px); max-width: calc(100vw - 150px); text-align: center; }
+  }
+
+  /* title, settings, credits */
+  .screen { position: fixed; inset: 0; z-index: 30; display: grid; align-content: end; justify-items: start;
+            padding: calc(28px + var(--sat)) calc(28px + var(--sar)) calc(28px + var(--sab)) calc(28px + var(--sal));
+            background: linear-gradient(to top, rgba(16,14,12,.88) 0%, rgba(16,14,12,.35) 45%, rgba(16,14,12,0) 70%); }
+  #title h1 { margin: 0; font-size: clamp(40px, 8vw, 84px); font-weight: 900; line-height: .95; letter-spacing: -.01em; text-shadow: 0 4px 24px rgba(0,0,0,.5); }
+  #title h1 span { color: var(--accent); }
+  #title .tag { margin: 10px 0 22px; font-size: clamp(15px, 2vw, 18px); opacity: .9; max-width: 34em; }
+  #title .menu { display: flex; gap: 10px; flex-wrap: wrap; }
+  #title .menu button.primary { min-width: 150px; font-size: 17px; }
+  #title .legal { margin-top: 22px; font-size: 12px; opacity: .8; }
+  .panel { background: var(--glass); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; width: min(440px, 100%); box-sizing: border-box; max-height: 80vh; overflow-y: auto; }
+  .panel h2 { margin: 0 0 12px; font-size: 20px; }
+  .panel fieldset { border: 0; margin: 0 0 14px; padding: 0; } .panel legend { font-size: 12px; letter-spacing: .12em; text-transform: uppercase; opacity: .7; margin-bottom: 6px; }
+  .seg { display: flex; flex-wrap: wrap; gap: 6px; } .seg button { padding: 8px 12px; min-height: 40px; } .seg button[aria-pressed="true"] { background: var(--accent); color: #1a0f06; border-color: var(--accent); font-weight: 700; }
+  .panel p { margin: 0 0 10px; font-size: 13px; opacity: .85; } .panel a { color: var(--accent); }
+  .note { font-size: 12px; opacity: .65; }
 </style>
 </head>
 <body>
 <canvas id="view" tabindex="0"></canvas>
-<div id="place" class="hud"></div>
-<div id="hint" class="hud">Click to look around · WASD to walk · Shift to run · Space to jump</div>
-<div id="credit" class="hud">© OpenStreetMap contributors</div>
-<div id="loading"><div class="track"><div id="bar"></div></div><div id="status">Loading</div></div>
+
+<div id="hud" hidden>
+  <div id="mini-wrap"><canvas id="mini" width="150" height="150"></canvas><div id="where"></div></div>
+  <div id="banner"><div class="b-kind"></div><div class="b-name"></div></div>
+  <div id="topright">
+    <div id="clock">12:00</div>
+    <button id="btn-map" aria-label="Map (M)"><svg viewBox="0 0 24 24"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z M9 4v14 M15 6v14"/></svg></button>
+    <button id="btn-settings" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg></button>
+  </div>
+  <div id="hint">Click to look · WASD to walk · Shift to run · Space to jump · M for the map</div>
+  <div id="credit">© OpenStreetMap contributors</div>
+</div>
+<div id="touch" hidden></div>
+
+<div id="mapview" hidden>
+  <canvas id="mapcanvas"></canvas>
+  <div id="mapside">
+    <div class="row"><input id="search" type="search" placeholder="Find a place: SJT, food court, MH K…" autocomplete="off" aria-label="Search places"><button id="map-close" aria-label="Close map">✕</button></div>
+    <div id="maphelp">Tap a place to go there, or tap anywhere on the map.</div>
+    <ul id="results"></ul>
+  </div>
+</div>
+
+<div id="title" class="screen" hidden>
+  <h1>Before<br>the <span>Bell</span></h1>
+  <p class="tag">A walk around the real VIT Vellore campus, mapped from OpenStreetMap, from noon heat to lit-up hostel nights.</p>
+  <div class="menu"><button id="btn-play" class="primary">Play</button><button id="btn-title-settings">Settings</button><button id="btn-credits">Credits</button></div>
+  <div class="legal">Unofficial fan project. <strong>Not affiliated with VIT.</strong> Map data © OpenStreetMap contributors.</div>
+</div>
+
+<div id="settings" class="screen" hidden>
+  <div class="panel">
+    <h2>Settings</h2>
+    <fieldset><legend>Graphics</legend><div class="seg" data-setting="quality"><button data-v="auto">Auto</button><button data-v="low">Low</button><button data-v="high">High</button></div>
+      <p class="note">Low suits phones. Changing it reloads the page.</p></fieldset>
+    <fieldset><legend>Time of day</legend><div class="seg" data-setting="time"><button data-v="cycle">Cycle</button><button data-v="noon">Noon</button><button data-v="golden">Golden hour</button><button data-v="dusk">Dusk</button><button data-v="night">Night</button></div></fieldset>
+    <button id="settings-back" class="primary">Done</button>
+  </div>
+</div>
+
+<div id="credits" class="screen" hidden>
+  <div class="panel">
+    <h2>Credits</h2>
+    <p>Unofficial fan project. Not affiliated with, or endorsed by, Vellore Institute of Technology. No VIT logos or marks are used.</p>
+    <p>Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>, under the Open Database License. The game's map data is a derived database, also under the ODbL.</p>
+    <p id="credit-dem"></p>
+    <p>Built on the campus toolkit by the Stanford Simulator contributors (MIT). Rendering by three.js (MIT).</p>
+    <p class="note">Generated art, models and audio: none yet in this version.</p>
+    <button id="credits-back" class="primary">Back</button>
+  </div>
+</div>
+
+<div id="loading"><div class="mark">Before the Bell</div><div class="track"><div id="bar"></div></div><div id="status">Loading</div></div>
 <script type="module" src="src/main.js"></script>
 </body>
 </html>
