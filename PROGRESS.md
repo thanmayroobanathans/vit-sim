@@ -91,6 +91,38 @@ To re-fetch after tracing: `python3 tools/fetch_campus.py --name vit --source os
     from a scratch folder with `pngjs` installed and a shim `@playwright/test` that re-exports the global
     `/opt/node22/lib/node_modules/playwright` (never `playwright install`).
 
+## Graphify runs (graphify-out/ is gitignored; re-run `/graphify .` after each major phase)
+
+- **After v0.1 (2026-12-14)**: 192 files (104 code, 81 docs, 7 images); `.graphifyignore` drops `vendor/` and
+  `*.min.js` (three minified three.js copies otherwise made up 75% of the graph). 1,412 nodes, 2,439 edges,
+  102 communities; doc/image extraction by 12 subagents, about 1.17M tokens. Health warning: 116 dangling-endpoint
+  edges (cross-chunk references), 232 collapsed duplicate edges. Partly read: `3d-ultra-realistic-water/demo/index.html`
+  (400 of 5,467 lines; mostly an inlined minified bundle), retried on `--update`.
+  God nodes: `main()`, `TripoError`, `three`, `Game` (starter), `InputController`, `placeholder()`,
+  `buildBuildings()`. Surprising links: DESIGN.md presets to the postprocessing skill's EffectComposer chain; the
+  3-tier tree LOD to threejs-performance's InstancedMesh guidance; landmark budget to landmark rules.
+
+## Automation recommender (A3, run by hand after v0.1; none applied, the user picks)
+
+Followed `claude-code-setup:claude-automation-recommender` on this repo (plain ES modules, three.js r170 vendored, no
+package.json, Python data tools, node:test + unittest, Playwright boot check, GitHub Actions Pages deploy). Its web
+search step was skipped (no general web search host on the allowlist).
+- **MCP: context7** for live three.js r170+ API docs (the brief says exact r160+ APIs, not guesses). Needs its host
+  allowed in the vit-sim environment.
+- **Skill: `phase-check`** (user-only): runs `node --test tests/*.test.mjs`, the Python tests, `node tools/check.mjs
+  --spots` and the qa-release canvas inspector, then appends the numbers table to PROGRESS.md. It is this project's
+  after-every-phase routine, done by hand five times so far.
+- **Skill: `rebake`** (user-only): `fetch_campus.py --reuse-osm --dem data/dem/vit-glo30.json` plus refreshing the
+  DESIGN.md place tables after the user traces places in iD.
+- **Hook (PostToolUse on Edit/Write of `src/**` or `tests/**`)**: run `node --test tests/*.test.mjs` (under a second).
+- **Hook (PreToolUse on Edit/Write/Bash)**: block writes to `vendor/three/**`, `data/raw/**`, `graphify-out/**` and
+  `git add` of `graphify-out` or any `.env` (the brief's never-commit rules, enforced).
+- **Subagent: `landmark-builder`** (`.claude/agents/`): one per Tier 1 building for v0.2, carrying campus-landmarks'
+  budget (<= 20k triangles, <= 3 draw calls), the photo-only-as-reference rule and the snapshot loop.
+- **Subagent: `visual-reviewer`**: compares a landmark snapshot against the viewed reference photo and lists the 3
+  biggest differences (the campus-landmarks review step), so the main session only dispatches and accepts.
+- Plugins: nothing new; the threejs-* skills already cover frontend and rendering.
+
 ## Decisions
 
 - Skill routing per the user's brief: campus-simulator + campus-landmarks own the plan and win conflicts;

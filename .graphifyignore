@@ -1,0 +1,3 @@
+# minified third-party bundles: thousands of meaningless symbols that drown the project in the graph
+vendor/
+*.min.js
