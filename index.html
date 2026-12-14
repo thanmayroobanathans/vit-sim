@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Campus</title>
+<!-- three.js from a pinned CDN through an import map: plain ES modules, no build step. Vendor it locally to ship. -->
+<script type="importmap">
+{ "imports": {
+  "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
+} }
+</script>
+<style>
+  /* Deliberately plain. Pick your own font, colours and panel style (README: "Make it yours"). */
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #dfe8f0; font: 13px/1.4 system-ui, sans-serif; color: #222; }
+  canvas { display: block; width: 100%; height: 100%; outline: none; }
+  /* The loading screen is plain HTML so it paints before any JavaScript runs. */
+  #loading { position: fixed; inset: 0; display: grid; place-content: center; gap: 12px; background: #dfe8f0; transition: opacity .6s; }
+  #loading.done { opacity: 0; pointer-events: none; }
+  #loading .track { width: 240px; height: 3px; background: rgb(0 0 0 / .12); overflow: hidden; }
+  #bar { height: 100%; background: #333; transform-origin: 0 50%; transform: scaleX(0); transition: transform .3s; }
+  #status { min-height: 1.4em; text-align: center; opacity: .7; max-width: 320px; }
+  #loading.error #status { opacity: 1; }
+  .hud { position: fixed; padding: 6px 10px; background: rgb(255 255 255 / .6); border-radius: 4px; pointer-events: none; }
+  #place { top: 12px; left: 50%; transform: translateX(-50%); font-size: 15px; }
+  #place:empty { display: none; }
+  #hint { left: 12px; bottom: 12px; opacity: .8; }
+  #credit { right: 0; bottom: 0; border-radius: 4px 0 0 0; font-size: 11px; }
+</style>
+</head>
+<body>
+<canvas id="view" tabindex="0"></canvas>
+<div id="place" class="hud"></div>
+<div id="hint" class="hud">Click to look around · WASD to walk · Shift to run · Space to jump</div>
+<div id="credit" class="hud">© OpenStreetMap contributors</div>
+<div id="loading"><div class="track"><div id="bar"></div></div><div id="status">Loading</div></div>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
