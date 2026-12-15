@@ -18,6 +18,35 @@ Source of truth between sessions (this VM's files don't persist). A fresh sessio
 - The user allowed commit and push to `main` after each version without asking.
 - Plan per the user (speed first): ship each version, push, then improve. Batch questions at the end of a version.
 
+## Goal (user, 2026-12-15): "I want it to be like Stanford Simulator, that's the goal for VIT"
+
+Stanford Simulator's quality bar, reached with our own code (its code, shaders, assets, name, logo and UI are still
+not copied; its `docs/STYLE-HANDOFF.md` in the /tmp clone was read as a reference for technique and numbers only).
+Gap, ours vs theirs, most visible first:
+
+| Area | Stanford Simulator | Ours now | Work |
+|---|---|---|---|
+| Light | two-tone toon light, shade keeps hue, walls step down off-sun, warm bounce, golden-hour face boost | two-tone basics | tune to measured targets (cast shadow 0.40-0.45x red, 0.55-0.6x blue) |
+| Shadows | sun depth map (texel-locked, rim fade, tent filter), player's own map, canopy map + sun flecks | none from buildings/trees | add sun shadows per preset |
+| Post | film chain: glow/halation, print-shoulder curve, vignette, 24 fps grain; no outlines, weak bloom | none | add on Medium/High |
+| Trees | branching skeleton + leaf-card clumps, 3 LOD with dither cross-fade, groves | 3 merged blob tiers | rebuild trees |
+| Grass | clumped upright tufts with layered wind, ground showing between | painted ground only | add grass near the camera |
+| Character | low-poly student, skinned, real CC0 gait clips, planted feet, eyes only | capsule placeholder | build character + gait (Tripo MISSING) |
+| Camera | over-shoulder rig, collision with solids, foliage dissolve, sprint FOV | basic third person | upgrade rig |
+| Landmarks | ~25 hand-built, photo-matched | 8 in progress (v0.2) | continue Tier 1, then Tier 2 heroes |
+| World | water, fountains, lamps with lamp pools at night, clouds, far LOD, world edge | lake as flat paint, no props | add |
+| Bike | rideable bike with rider poses | none | v0.3 |
+| Build | esbuild bundle, check workflow on PRs, debug/labs never ship | raw modules | add build + check before Part D |
+| Online | multiplayer rooms, chat, notes | none (user: no multiplayer/chat in v1) | ask the user |
+
+### Decisions on the goal (user, 2026-12-15)
+- **After v0.2: a look pass first** (sun shadows, film post, branching trees, grass tufts, low-poly student with a
+  real gait, camera rig), then bike + Class Dash, then rain/night.
+- **Keep PBR on High/Ultra** as the original brief said (two-tone on Low/Medium), despite Stanford's no-PBR rule.
+  Keep the two looks close: same palette and grade, so presets read as one game.
+- **No multiplayer or chat in v1.**
+- WIP landmark backups go to the dev branch `claude/awesome-shannon-sot20k` (never `main`) until reviewed.
+
 ## Session setup a fresh cloud session must redo
 
 The cloud environment "vit-sim" (personal) carries the network allowlist, `DO_NOT_TRACK=1` and the network secrets.
