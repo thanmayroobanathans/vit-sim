@@ -2,7 +2,7 @@
 
 // Species, in prototype order. Spacing: half the closest another tree may stand (m, at scale 1).
 export const SPECIES = ['neem', 'rain', 'gulmohar', 'ashoka', 'palm'];
-export const SPACING = [2.4, 4.4, 3.2, 1.5, 1.9];
+export const SPACING = [2.7, 4.4, 3.2, 1.5, 1.9];
 
 // Species mix per setting (weights in SPECIES order). Neem is the campus's commonest tree; rain trees and gulmohars
 // shade the lawns; Ashoka columns stand by buildings; palms line some roads.
@@ -22,7 +22,7 @@ export function pickSpecies(setting, roll) {
 
 // Draw distances from the preset's tree draw distance `far` (Low 700 m, High 1600 m): full trees out to `near`,
 // simplified ones to `mid`, impostor blobs to `far`. Each edge cross-fades over its band (m), centred on the edge.
-export const lodRanges = far => ({ near: far * 0.045, mid: far * 0.2, far, bands: [far * 0.014, far * 0.05, far * 0.1] });
+export const lodRanges = far => ({ near: far * 0.04, mid: far * 0.2, far, bands: [far * 0.014, far * 0.05, far * 0.1] });
 
 // [lo, hi, band at lo, band at hi] for tier 0 (full), 1 (simplified), 2 (blob)
 export function tierRange(k, R) {

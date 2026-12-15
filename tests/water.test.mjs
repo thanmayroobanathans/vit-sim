@@ -39,10 +39,14 @@ test('water: shore distance and a body that follows the ground', () => {
   const b = waterBody([sq], ground, 5);
   assert.ok(Math.abs(b.level - (-2 + 0.25)) < 1e-9, 'level just above the lowest shore point');
   for (let i = 0; i < b.pos.length; i += 3) assert.ok(b.pos[i + 1] >= ground(b.pos[i]) + 0.25 - 1e-9, 'never under the ground');
-  assert.ok(b.index.length / 3 > 50, 'interior points used');
-  const [a, c, d] = [0, 1, 2].map(k => b.index[k] * 3), P = b.pos; // first triangle faces up
-  const ny = (P[c + 2] - P[a + 2]) * (P[d] - P[a]) - (P[c] - P[a]) * (P[d + 2] - P[a + 2]); // y of (c - a) x (d - a)
-  assert.ok(ny > 0, 'faces up');
+  assert.ok(b.index.length / 3 > 50, 'subdivided');
+  const P = b.pos, len = (i, j) => Math.hypot(P[i * 3] - P[j * 3], P[i * 3 + 2] - P[j * 3 + 2]);
+  for (let k = 0; k < b.index.length; k += 3) {
+    const [a, c, d] = [0, 1, 2].map(o => b.index[k + o]);
+    assert.ok(Math.max(len(a, c), len(c, d), len(d, a)) <= 5 + 1e-9, 'no edge longer than the cell');
+    const ny = (P[c * 3 + 2] - P[a * 3 + 2]) * (P[d * 3] - P[a * 3]) - (P[c * 3] - P[a * 3]) * (P[d * 3 + 2] - P[a * 3 + 2]); // y of (c - a) x (d - a)
+    assert.ok(ny > 0, 'faces up');
+  }
 });
 
 test('water: ripple tile wraps and stays in range', () => {

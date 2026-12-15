@@ -22,12 +22,12 @@ import { toPts, rng, area } from './geom.js';
 // density ramp (thins by rank in, then out).
 export const GRASS = {
   low: [
-    { cell: 4, sites: 6, R: 16, blades: 5, w: 1.3, spread: 0.17, fade: [-2, -1, 7, 16], seed: 1 },
-    { cell: 8, sites: 6, R: 35, blades: 3, w: 1.9, spread: 0.24, fade: [9, 15, 16, 35], seed: 2 },
+    { cell: 4, sites: 6, R: 14, blades: 6, w: 1.3, spread: 0.18, fade: [-2, -1, 6, 14], seed: 1 },
+    { cell: 8, sites: 6, R: 34, blades: 4, w: 1.6, spread: 0.24, fade: [8, 13, 14, 34], seed: 2 },
   ],
   high: [
-    { cell: 4, sites: 7, R: 24, blades: 7, w: 1, spread: 0.16, fade: [-2, -1, 10, 24], seed: 1 },
-    { cell: 8, sites: 7, R: 70, blades: 4, w: 1.5, spread: 0.22, fade: [13, 22, 24, 70], seed: 2 },
+    { cell: 4, sites: 7, R: 22, blades: 8, w: 1.1, spread: 0.17, fade: [-2, -1, 9, 22], seed: 1 },
+    { cell: 8, sites: 6, R: 70, blades: 5, w: 1.5, spread: 0.24, fade: [12, 20, 22, 70], seed: 2 },
   ],
 };
 
@@ -141,9 +141,9 @@ function tuftGeometry(blades, wMul, spread, seed) {
     const a = r() * 6.2832, rad = k ? spread * Math.sqrt(r()) : 0, bx = Math.cos(a) * rad, bz = Math.sin(a) * rad;
     const h = k ? 0.55 + 0.45 * r() : 1, ln = 0.12 + 0.22 * r() * (rad / spread + 0.3);
     const la = a + (r() - 0.5) * 0.8, lx = Math.cos(la) * ln, lz = Math.sin(la) * ln; // leans away from the centre
-    const yaw = r() * 3.1416, wx = Math.cos(yaw), wz = Math.sin(yaw), w = 0.042 * wMul * (0.8 + 0.4 * r());
+    const yaw = r() * 3.1416, wx = Math.cos(yaw), wz = Math.sin(yaw), w = 0.07 * wMul * (0.8 + 0.4 * r());
     const base = pos.length / 3;
-    for (const [t, half] of [[0, 0.5], [0.5, 0.33], [1, 0]]) {
+    for (const [t, half] of [[0, 0.5], [0.5, 0.4], [1, 0]]) {
       const bend = Math.pow(t, 1.6); // straight at the root, curving toward the tip
       for (const s of half ? [-1, 1] : [0]) {
         pos.push(bx + wx * w * half * s, t * h, bz + wz * w * half * s);
@@ -191,9 +191,9 @@ const VERT = /* glsl */`
     // colour: the painted ground at the root, the clump's own tip colour above; far tips fade back to the ground
     vec2 uv = (root.xz - uRect.xy) / uRect.zw;
     vec3 ground = texture2D(uGround, vec2(uv.x, 1.0 - uv.y)).rgb;
-    vec3 tip = mix(uDry, uGreen, iB.y) * (0.86 + 0.28 * iB.w);
+    vec3 tip = mix(uDry, uGreen, iB.y) * (0.78 + 0.44 * iB.w);
     float k = smoothstep(0.0, 0.85, t) * (1.0 - 0.7 * smoothstep(uFade.w * 0.45, uFade.w, d));
-    vCol = mix(ground, tip, k) * (1.0 - 0.6 * t * (1.0 - t));
+    vCol = mix(ground, tip, k) * (1.0 - 1.1 * t * (1.0 - t)); // darker inside the clump: clumps read apart
     gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
   }`;
 
@@ -252,11 +252,12 @@ export function buildGrass({ data, heightAt, ground, preset }) {
         if (keyI[s] !== i || keyJ[s] !== j) { keyI[s] = i; keyJ[s] = j; cnt[s] = fillCell(store, s * cap * 8, i, j, spec, env, M); }
       }
       // pack the live cells inside the ring (corners of the square window skipped) into the GPU buffer
-      const out = buf.array, lim = (spec.R + 1.5 * cell) ** 2;
+      // (and the far ring's cells wholly inside its fade-in, where every clump is sunk)
+      const out = buf.array, lim = (spec.R + 1.5 * cell) ** 2, inner = Math.max(0, spec.fade[0] - 0.75 * cell) ** 2;
       let n = 0;
       for (let s = 0; s < N * N; s++) {
-        const dx = (keyI[s] + 0.5) * cell - cx, dz = (keyJ[s] + 0.5) * cell - cz;
-        if (dx * dx + dz * dz > lim) continue;
+        const dx = (keyI[s] + 0.5) * cell - cx, dz = (keyJ[s] + 0.5) * cell - cz, d2 = dx * dx + dz * dz;
+        if (d2 > lim || d2 < inner) continue;
         for (let k = s * cap * 8, e = k + cnt[s] * 8; k < e; k++) out[n++] = store[k];
       }
       geo.instanceCount = n / 8; buf.needsUpdate = true;

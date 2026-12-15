@@ -3,7 +3,7 @@
 // group is added to the scene once; update runs every frame after the player moves.
 //
 // Stylised water for every water area OSM maps (VIT Lake, the pond to the south). One merged mesh, one draw call:
-// each body is its exact polygon triangulated with interior Steiner points, so the surface follows the terrain. The
+// each body is its exact polygon, subdivided so the surface follows the terrain. The
 // level is a flat sheet just above the lowest shore point; where the ground rises above it the surface rides 0.25 m
 // over the ground (ground.js paints water there too), so it never floats, never z-fights and never shows a wall.
 // Shading: two-tone lit body (shallow near the shore, deeper out), sky-gradient reflection by Fresnel, a dark band
@@ -13,7 +13,7 @@
 import * as THREE from 'three';
 import { U, LIGHT, FOG, palette } from './look.js';
 import { SKY_U, SKYGRAD } from './sky.js';
-import { toPts, inside, rng } from './geom.js';
+import { toPts, rng } from './geom.js';
 
 const LIFT = 0.25; // metres the surface stays above the ground where the ground rises over the water level
 
@@ -28,27 +28,38 @@ export function shoreDist(rings, x, z) {
   return Math.sqrt(best);
 }
 
-// One water body: positions (x, y, z), shore distance, depth, triangle indices. Pure apart from heightAt.
+// One water body: positions (x, y, z), shore distance, depth, triangle indices. The exact polygon (earcut), then
+// longest-edge bisection until no edge is longer than `cell`: the surface follows the ground and shore distance
+// interpolates well (earcut alone leaves long slivers across the lake). Pure apart from heightAt.
 export function waterBody(rings, heightAt, cell) {
   const pts = rings.map(r => { const p = r.slice(); if (p.length > 1 && p[0][0] === p.at(-1)[0] && p[0][1] === p.at(-1)[1]) p.pop(); return p; });
   const level = Math.min(...pts[0].map(([x, z]) => heightAt(x, z))) + LIFT;
-  const xs = pts[0].map(p => p[0]), zs = pts[0].map(p => p[1]), steiner = [];
-  for (let x = Math.min(...xs) + cell / 2; x < Math.max(...xs); x += cell) for (let z = Math.min(...zs) + cell / 2; z < Math.max(...zs); z += cell)
-    if (inside(pts, x, z) && shoreDist(pts, x, z) > cell * 0.35) steiner.push([x, z]);
   const V = p => new THREE.Vector2(p[0], p[1]);
-  const contour = pts[0].map(V), holes = [...pts.slice(1).map(r => r.map(V)), ...steiner.map(p => [V(p)])]; // a 1-point hole is a Steiner point
-  const tris = THREE.ShapeUtils.triangulateShape(contour, holes);
-  const all = [...contour, ...holes.flat()];
-  if (tris.length) { // face up (+y): in x-z, counter-clockwise seen from above is a negative cross product
-    const [a, b, c] = tris[0].map(i => all[i]);
-    if ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) > 0) tris.forEach(t => t.reverse());
+  const P = pts.flat(), tris = THREE.ShapeUtils.triangulateShape(pts[0].map(V), pts.slice(1).map(r => r.map(V)));
+  const mids = new Map(), index = [], d2 = (i, j) => (P[i][0] - P[j][0]) ** 2 + (P[i][1] - P[j][1]) ** 2;
+  const mid = (a, b) => {
+    const k = Math.min(a, b) * 1e7 + Math.max(a, b);
+    if (!mids.has(k)) mids.set(k, P.push([(P[a][0] + P[b][0]) / 2, (P[a][1] + P[b][1]) / 2]) - 1);
+    return mids.get(k);
+  };
+  const split = (a, b, c) => { // keeps the winding
+    const ab = d2(a, b), bc = d2(b, c), ca = d2(c, a);
+    if (Math.max(ab, bc, ca) <= cell * cell) return index.push(a, b, c);
+    if (bc > ab && bc >= ca) return split(b, c, a);
+    if (ca > ab) return split(c, a, b);
+    const m = mid(a, b); split(a, m, c); split(m, b, c);
+  };
+  for (const t of tris) {
+    const [a, b, c] = t.map(i => P[i]); // face up (+y): in x-z that is a negative cross product
+    if ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) > 0) t.reverse();
+    split(...t);
   }
   const pos = [], shore = [], depth = [];
-  for (const v of all) {
-    const h = heightAt(v.x, v.y), y = Math.max(level, h + LIFT);
-    pos.push(v.x, y, v.y); shore.push(shoreDist(pts, v.x, v.y)); depth.push(y - h);
+  for (const [x, z] of P) {
+    const h = heightAt(x, z), y = Math.max(level, h + LIFT);
+    pos.push(x, y, z); shore.push(shoreDist(pts, x, z)); depth.push(y - h);
   }
-  return { pos, shore, depth, index: tris.flat(), level };
+  return { pos, shore, depth, index, level };
 }
 
 // Tileable ripple heights and slopes on an S x S tile: a sum of waves with whole-number wave vectors (so it tiles) in
@@ -78,7 +89,7 @@ function rippleTexture() {
 }
 
 export function buildWater({ data, heightAt, preset }) {
-  const high = preset === 'high', cell = high ? 5 : 8, group = new THREE.Group();
+  const high = preset === 'high', cell = high ? 9 : 12, group = new THREE.Group();
   const bodies = data.areas.filter(a => a.k === 'water').map(a => waterBody(a.rings.map(toPts), heightAt, cell));
   const stats = { bodies: bodies.length, drawCalls: bodies.length ? 1 : 0, triangles: 0, cell };
   if (!bodies.length) return { group, update() {}, stats };
@@ -152,7 +163,7 @@ export function buildWater({ data, heightAt, preset }) {
         // shore: a wet, darker rim, then broken foam at the edge
         col *= mix(0.72, 1.0, smoothstep(0.8, 5.0, shore));
         float foam = 1.0 - smoothstep(0.15, 0.7 + 1.2 * rp.b, shore);
-        col = mix(col, twoTone(vec3(0.82, 0.8, 0.72), up, shadow), foam * 0.55);
+        col = mix(col, twoTone(vec3(0.82, 0.8, 0.72), up, shadow), foam * 0.45);
         gl_FragColor = vec4(fog(col, vWorld), 1.0);
         #include <colorspace_fragment>
       }`,
