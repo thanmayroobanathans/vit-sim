@@ -7,8 +7,8 @@
 //   piers, ground floors on pilotis -> CREAM, PIER, RED below.
 // - "Vituniversity.jpg" (Commons, main-gate plaza): light grey-white stone towers with deep slot openings -> PLINTH.
 // Inferred (no photo): 9 storeys (OSM building:levels 9, h 33.9 m: G+8 at 3.6 m plus a 1.5 m parapet), ribbon glazing
-// between storey bands, piers every ~3.6 m, terracotta corner pilasters, the entrance canopy on the long south-east
-// face (toward the road junction and SJT Ground), roof plant rooms.
+// between storey bands, piers every ~3.6 m, terracotta corner pilasters, the entrance canopy on the long south-west
+// face (along the road to SJT Ground), a column arcade at ground level, roof plant rooms.
 //
 // The plan is the OSM footprint (outer ring + 4 courtyards / light wells), unchanged. Everything is offset from the
 // rings, so the facade follows every step of the plan. One merged geometry, the shared material: 1 draw call.

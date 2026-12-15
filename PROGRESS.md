@@ -9,7 +9,7 @@ Source of truth between sessions (this VM's files don't persist). A fresh sessio
   https://thanmayroobanathans.github.io/vit-sim/ once the user enables Pages (Settings > Pages > Source: GitHub
   Actions, then re-run the "Deploy to GitHub Pages" workflow). This session can't read or change Pages settings.
 - Part A done; Part B done (B5 via the OSM API, not Overpass, at the user's request). A3 and B7 run after v0.1.
-- **v0.2 in progress (2026-12-15)**: 8 landmark agents (SJT, TT, MB, SMV, GDN, PRP, MGB, Anna Auditorium), one
+- **v0.2 done (2026-12-15)**, see Phase log. Was: 8 landmark agents (SJT, TT, MB, SMV, GDN, PRP, MGB, Anna Auditorium), one
   builder file each in `src/landmarks/`, all registered in `index.js`; each starts as `kit.placeholder()` (footprint
   walls + flat roof). The shared brief is reproduced under "v0.2 landmark brief" below. They hit the 5-hour usage
   limit once and were resumed. If a fresh session finds a builder still a placeholder, re-dispatch that one landmark.
@@ -239,6 +239,38 @@ still standing: primitive hero. Fixes: v0.2 landmarks (World, Obstacles, Art dir
 
 **Next**: graphify, automation recommender, then v0.2 Tier 1 landmarks.
 
+### v0.2: Tier 1 landmarks (8 of 14) and the student character (2026-12-15)
+
+**Landmarks** (one builder each in `src/landmarks/`, campus-landmarks workflow, 8 agents in parallel; all 1 draw call)
+
+| Landmark | Triangles | Photo of the building | Status |
+|---|---|---|---|
+| TT · Technology Tower | 11,138 | "Technology Tower(VIT).jpg" (Commons) | Matched: terraces, pointed glass bay, stair towers, slots, mast. Off: real ledges carry window strips; OSM north projection ~6 m narrower than the photo |
+| MB · Main Building | 5,868 | "VIT main building.jpg" (Commons, night) | Matched: three arches, stepped crown, canopy, 3-storey wings. Off: wing windows should be paired; canopy fascia thinner |
+| PRP · Pearl Research Park | 10,116 | none found | Unverified; OSM name misspelt "Perl Research Park" |
+| MGB · Mahatma Gandhi Block | 1,616 | none found | Unverified; footprint is a plain 4-point box |
+| SMV · "Hexagon" | 5,736 | none found | Unverified; 4 storeys guessed (OSM says 2) |
+| GDN · G.D. Naidu Block | 15,256 | none found | Unverified; OSM 5.1 m height looks too low |
+| SJT · Silver Jubilee Tower | 8,388 | none found | Unverified; extruded w1530382508 overlaps its SE face |
+| Anna Auditorium | 1,152 | none found | Unverified; entrance side guessed south |
+
+Night: landmark glass (exactly `palette.glass`) now lights ~55 % of panes at night in the shared material.
+Photo research blocked: Wikimedia rate-limited this machine (HTTP 429) once 8 agents fetched at once; `vit.ac.in`,
+`www.mapillary.com`, `thumb.wikimedia.org` are refused by the network allowlist. Redo the 6 unverified landmarks
+when photos are available (one Commons request per 30 s, standard thumb widths, generic UA).
+
+**Character**: `src/student.js` low-poly student (1.74 m, 8-sided limbs, two eye dots, orange backpack), one skinned
+mesh, 1 draw call; `src/gait.js` walk/run from published gait curves (Winter, Novacheck), cadence table,
+distance-driven stepping. Stand-in until the Tripo character (MISSING).
+
+**Checks**: 8 node tests pass; boot check OK on desktop, phone, title, map; final pass with all 8 landmarks: no
+console errors, WebGL error 0, 8 landmark draw calls, 59k landmark triangles.
+
+**Live**: https://thanmayroobanathans.github.io/vit-sim/ (Pages enabled; deploys succeed).
+Phone spots: `?play&at=tt&time=golden`, `?play&at=main-gate-fountain&time=noon`, `?play&at=tt&time=night`.
+
+**Next**: the look pass (sun shadows, film post, branching trees, grass tufts, camera rig), then bike + Class Dash.
+
 ### v0.2 landmark brief (given to every landmark agent)
 
 #### Landmark brief: VIT Vellore campus simulator (v0.2, Tier 1 landmarks)
@@ -330,4 +362,3 @@ do not move or reshape it. If photos show the footprint is wrong, say so in your
 - Final triangles and draw calls; snapshot paths (before and after, and the photo viewpoint ones).
 - The 3 biggest remaining differences from the photos.
 - Any footprint/height problems in OSM and any shared-file change you would need (not made).
-

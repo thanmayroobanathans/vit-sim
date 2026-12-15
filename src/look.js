@@ -31,7 +31,7 @@ export const U = {
   uBounce: { value: v3([0.1, 0.07, 0.04]) }, uHorizon: { value: lin('#e9dcc0') }, uHorizonSun: { value: lin('#f6ecd4') },
   uFog: { value: new THREE.Vector4(0.00022, ...palette.fogHeight) }, uFogDesat: { value: palette.fogDesat },
   uSkyTop: { value: lin('#3f86d1') }, uSkyMid: { value: lin('#7fb2e0') }, uSunColor: { value: lin('#fff1d6') },
-  uNight: { value: 0 }, uWindow: { value: lin(palette.window) },
+  uNight: { value: 0 }, uWindow: { value: lin(palette.window) }, uGlassKey: { value: lin(palette.glass) },
 };
 
 // Write the time-of-day table at `hour` into U. uSunDir is where the light comes from: the sun by day, a high moon
@@ -109,9 +109,17 @@ export function solidMaterial() {
         gl_Position = projectionMatrix * viewMatrix * wp;
       }`,
     fragmentShader: /* glsl */`${LIGHT}${FOG}
+      uniform vec3 uWindow, uGlassKey; uniform float uNight;
       varying vec3 vCol, vN, vWorld;
       void main() {
-        gl_FragColor = vec4(fog(twoTone(vCol, normalize(vN), 1.0), vWorld), 1.0);
+        vec3 col = fog(twoTone(vCol, normalize(vN), 1.0), vWorld);
+        // landmark glass (painted exactly palette.glass): about half the panes light up at night, like buildings.js
+        if (all(lessThan(abs(vCol - uGlassKey), vec3(0.002))) && uNight > 0.0) {
+          vec3 cell = floor(vec3(vWorld.x / 2.8, vWorld.y / 3.6, vWorld.z / 2.8));
+          float pick = fract(cell.x * 0.6180339 + cell.y * 0.7548776 + cell.z * 0.5698403 + cell.x * cell.z * 0.0123);
+          col += uWindow * uNight * step(0.45, pick) * 1.2;
+        }
+        gl_FragColor = vec4(col, 1.0);
         #include <colorspace_fragment>
       }`,
   });
