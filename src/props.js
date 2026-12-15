@@ -161,32 +161,41 @@ function propMaterial(THREE, look, atlas) {
   });
 }
 
-// Light pools: discs (3x3 vertex grid, so they follow the ground) at every lamp, added on top of the lit ground.
+// Light pools and halos, one additive mesh drawn only at night. Pools: discs (3x3 vertex grid, so they follow the
+// ground) under every lamp. Halos: a small camera-facing quad at each lamp head (aR > 0: the vertex shader spreads it
+// in view space), so lamps read as lights from afar without bloom. spot = [x, z, pool radius, strength, head y, halo r].
 function poolMesh(THREE, look, spots, heightAt) {
-  const { U, FOG } = look, P = [], Q = [], I = [];
-  for (const [x, z, r, k] of spots) {
-    const g = [];
-    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) g.push([i, j]);
+  const { U, FOG } = look, P = [], Q = [], I = [], R = [];
+  const g = []; for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) g.push([i, j]);
+  for (const [x, z, r, k, hy, hr] of spots) {
+    const y0 = heightAt(x, z);
     for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) {
-      const a = j * 3 + i, quad = [a, a + 3, a + 1, a + 1, a + 3, a + 4]; // CCW from above
-      for (const v of quad) { const [u, w] = g[v], px = x + u * r, pz = z + w * r; P.push(px, heightAt(px, pz) + 0.07, pz); Q.push(u, w); I.push(k); }
+      const a = j * 3 + i; // CCW from above
+      for (const v of [a, a + 3, a + 1, a + 1, a + 3, a + 4]) { const [u, w] = g[v], px = x + u * r, pz = z + w * r; P.push(px, heightAt(px, pz) + 0.07, pz); Q.push(u, w); I.push(k); R.push(0); }
     }
+    for (const [u, w] of [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]) { P.push(x, y0 + hy, z); Q.push(u, w); I.push(-1); R.push(hr); }
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
   geo.setAttribute('aP', new THREE.Float32BufferAttribute(Q, 2));
   geo.setAttribute('aI', new THREE.Float32BufferAttribute(I, 1));
+  geo.setAttribute('aR', new THREE.Float32BufferAttribute(R, 1));
   const mat = new THREE.ShaderMaterial({
-    uniforms: { ...U, uPool: { value: new THREE.Color(COLORS.pool) } },
+    uniforms: { ...U, uPool: { value: new THREE.Color(COLORS.pool) }, uLamp: { value: new THREE.Color(COLORS.lamp) } },
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     vertexShader: /* glsl */`
-      attribute vec2 aP; attribute float aI; varying vec2 vP; varying float vI; varying vec3 vWorld;
-      void main() { vP = aP; vI = aI; vWorld = position; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }`,
-    fragmentShader: /* glsl */`${FOG}
-      uniform vec3 uPool; uniform float uNight; varying vec2 vP; varying float vI; varying vec3 vWorld;
+      attribute vec2 aP; attribute float aI, aR; varying vec2 vP; varying float vI; varying vec3 vWorld;
       void main() {
-        float f = clamp(1.0 - dot(vP, vP), 0.0, 1.0); f *= f;
-        vec3 c = uPool * f * vI * uNight;
+        vP = aP; vI = aI; vWorld = position;
+        vec4 mv = viewMatrix * vec4(position, 1.0); mv.xy += aP * aR;
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: /* glsl */`uniform vec3 uSunDir; ${FOG}
+      uniform vec3 uPool, uLamp; uniform float uNight; varying vec2 vP; varying float vI; varying vec3 vWorld;
+      void main() {
+        float f = clamp(1.0 - dot(vP, vP), 0.0, 1.0);
+        vec3 c = vI < 0.0 ? uLamp * f * f * f * 1.4 : uPool * f * f * vI; // halo: tight core; pool: soft
+        c *= uNight;
         // fog(c) - fog(0) = c faded exactly as the ground under it (fog() mixes toward the horizon colour)
         gl_FragColor = vec4(max(fog(c, vWorld) - fog(vec3(0.0), vWorld), 0.0), 1.0);
         #include <colorspace_fragment>
@@ -236,8 +245,8 @@ export function buildProps({ THREE, data, heightAt, preset }) {
       const mesh = new THREE.InstancedMesh(M[kind], material, Math.min(n, range[kind][1]));
       mesh.frustumCulled = false; mesh.count = 0; mesh.name = kind; group.add(mesh);
       live.push({ kind, mesh, rows: r, r: range[kind][0], max: range[kind][1], tri: tri(M[kind]) });
-      const reach = kind === 'lamp' ? 1.45 : 0, rad = kind === 'lamp' ? 9 : 3.2, k = kind === 'lamp' ? 0.55 : 0.4;
-      for (let i = 0; i < r.length; i += 3) spots.push([r[i] + Math.sin(r[i + 2]) * reach, r[i + 1] + Math.cos(r[i + 2]) * reach, rad, k]);
+      const [reach, rad, k, hy, hr] = kind === 'lamp' ? [1.45, 10, 0.7, 7.8, 1.1] : [0, 3.2, 0.45, 0.9, 0.35];
+      for (let i = 0; i < r.length; i += 3) spots.push([r[i] + Math.sin(r[i + 2]) * reach, r[i + 1] + Math.cos(r[i + 2]) * reach, rad, k, hy, hr]);
     }
     if (spots.length) { pools = poolMesh(THREE, look, spots, heightAt); pools.name = 'pools'; group.add(pools); }
     U = look.U;
