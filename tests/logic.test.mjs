@@ -105,3 +105,25 @@ test('style: archetype rules', () => {
   assert.equal(archetype({ area: 60 }), 'utility');
   assert.equal(archetype({ area: 900 }), 'academic');
 });
+
+test('gait: real-data curves, cyclic, stride-matched cadence', async () => {
+  const { legAngles, armAngles, cadence, strideLength, runWeight, pelvisBob } = await import('../src/gait.js');
+  const deg = r => r * 180 / Math.PI;
+  // walk (w = 0): knee loads to ~20 deg, near straight mid-stance, peaks ~60 deg in swing after toe-off at ~60 %
+  assert.ok(Math.abs(deg(legAngles(0.15, 0).knee) - 20) < 3);
+  assert.ok(deg(legAngles(0.40, 0).knee) < 10);
+  assert.ok(deg(legAngles(0.73, 0).knee) > 55 && deg(legAngles(0.73, 0).knee) < 70);
+  // run (w = 1): swing knee past 90 deg; hip extended near toe-off
+  assert.ok(deg(legAngles(0.72, 1).knee) > 95);
+  assert.ok(deg(legAngles(0.38, 1).hip) < -5);
+  // cyclic: no jump at the wrap
+  for (const w of [0, 0.5, 1]) for (const k of ['hip', 'knee', 'ankle']) assert.ok(Math.abs(legAngles(0.9999, w)[k] - legAngles(0, w)[k]) < 0.01);
+  // cadence table: 180 steps/min at 4.8 m/s; stride grows with speed
+  assert.ok(Math.abs(cadence(4.8) * 120 - 180) < 1e-9);
+  assert.ok(strideLength(9) > strideLength(4.2) && strideLength(4.2) > strideLength(1.5));
+  assert.equal(runWeight(1.5), 0); assert.equal(runWeight(5), 1);
+  // arms swing against the same-side hip; elbows bend more when running
+  assert.ok(armAngles(0, 0).shoulder < 0 && armAngles(0.5, 0).shoulder > 0);
+  assert.ok(armAngles(0.3, 1).elbow > armAngles(0.3, 0).elbow);
+  assert.ok(Math.abs(pelvisBob(0, 0)) < 0.06 && Math.abs(pelvisBob(0.5, 1)) < 0.06);
+});

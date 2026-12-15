@@ -8,30 +8,44 @@
 // - The step phase advances by distance walked, not by time, so the feet never slide whatever the speed.
 // - The camera sits over the shoulder at ~4.5 m and pulls in when a building or the ground is in the way (a short
 //   march along the view ray against the same footprints), snapping in fast and easing back out.
-// Replace the capsule with your own character; keep the distance-driven phase.
+// The character is student.js (a stand-in until the Tripo character); its gait comes from gait.js.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { palette, solidMaterial, paint } from './look.js';
 import { inside, closest } from './geom.js';
+import { buildStudent } from './student.js';
+import { legAngles, armAngles, strideLength, runWeight, pelvisBob } from './gait.js';
 
-const R = 0.35, WALK = 4.2, SPRINT = 9, STRIDE = 1.5, DIST = 4.5, EYE = 1.55;
+const R = 0.35, WALK = 4.2, SPRINT = 9, DIST = 4.5, EYE = 1.55;
 
 export function createPlayer({ camera, dom, heightAt, buildings, intent = { x: 0, y: 0, run: false, lookX: 0, lookY: 0, jump: false } }) {
   const pos = new THREE.Vector3(0, heightAt(0, 0), 0);
   const st = { yaw: 0, camYaw: 0, camPitch: -0.18, vy: 0, ground: true, phase: 0, camDist: DIST, sprint: false };
   const keys = new Set();
 
-  // character: body + head + a pack on the back (shows facing) merged into one mesh; two feet animate with the phase
-  const mat = solidMaterial();
-  const body = new THREE.Mesh(mergeGeometries([
-    paint(new THREE.CapsuleGeometry(0.3, 0.75, 4, 10).translate(0, 0.95, 0), palette.body),
-    paint(new THREE.SphereGeometry(0.22, 12, 8).translate(0, 1.68, 0), palette.body),
-    paint(new THREE.BoxGeometry(0.4, 0.45, 0.2).translate(0, 1.15, 0.3), palette.accent),
-  ]), mat);
-  const foot = () => new THREE.Mesh(paint(new THREE.BoxGeometry(0.16, 0.12, 0.3), palette.accent), mat);
-  const feet = [foot(), foot()];
-  const rig = new THREE.Group();
-  rig.add(body, ...feet);
+  // character: the low-poly student (student.js), posed every frame from real gait data (gait.js)
+  const student = buildStudent(1 + Math.floor(Math.random() * 1000));
+  const B = student.bones, rig = new THREE.Group();
+  rig.add(student.mesh);
+  const anim = { speed: 0, move: 0, air: 0 };
+  const ease = (cur, to, rate, dt) => cur + (to - cur) * Math.min(1, dt * rate);
+  function pose(dt, moved) {
+    anim.speed = ease(anim.speed, moved / Math.max(dt, 1e-4), 6, dt);                    // ~1/6 s lag: a change of pace takes a few steps
+    anim.move = ease(anim.move, anim.speed > 0.4 ? 1 : 0, 8, dt);
+    anim.air = ease(anim.air, st.ground ? 0 : 1, 12, dt);
+    const w = runWeight(anim.speed), m = anim.move, a = anim.air;
+    st.phase = (st.phase + moved / strideLength(Math.max(anim.speed, 0.5))) % 1;          // by distance, never by time
+    for (const [s, off, side] of [['L', 0, -1], ['R', 0.5, 1]]) {
+      const ph = (st.phase + off) % 1, leg = legAngles(ph, w), arm = armAngles(ph, w);
+      B['thigh' + s].rotation.x = leg.hip * m + a * 0.55;
+      B['shin' + s].rotation.x = -(leg.knee * m + (1 - m) * 0.04) - a * 0.9;
+      B['foot' + s].rotation.x = leg.ankle * m;
+      B['uArm' + s].rotation.x = arm.shoulder * m + a * 0.3;
+      B['uArm' + s].rotation.z = side * (0.07 + a * 0.5);                                   // a little out from the body; wide in the air
+      B['fArm' + s].rotation.x = arm.elbow * m + (1 - m) * 0.14;
+    }
+    B.hips.position.y = student.rest.hipsY + pelvisBob(st.phase, w) * m;
+    B.torso.rotation.x = -0.14 * w * m;                                                     // lean into a run
+    B.head.rotation.x = 0.1 * w * m;                                                        // eyes stay level
+  }
 
   // ---- input
   addEventListener('keydown', e => {
@@ -101,14 +115,10 @@ export function createPlayer({ camera, dom, heightAt, buildings, intent = { x: 0
     if (pos.y <= g) { pos.y = g; st.vy = 0; st.ground = true; }
     else if (st.ground && pos.y - g < 0.4 && st.vy <= 0) pos.y = g; // stick to downhill slopes
 
-    // step phase by distance: one full cycle per two strides
     const moved = Math.hypot(pos.x - x0, pos.z - z0);
-    st.phase = (st.phase + moved / (STRIDE * (st.sprint ? 1.6 : 1) * 2)) % 1;
-    const swing = Math.sin(st.phase * Math.PI * 2) * Math.min(1, moved / dt / WALK);
     rig.position.copy(pos);
     rig.rotation.y = st.yaw;
-    body.position.y = st.ground ? Math.abs(swing) * 0.05 : 0;
-    feet.forEach((f, i) => { const s = i ? swing : -swing; f.position.set(i ? 0.13 : -0.13, 0.06 + Math.max(0, s) * 0.12, -s * 0.32); });
+    pose(dt, st.ground ? moved : 0);
 
     // camera: orbit the pivot, pull in when blocked
     const pivot = new THREE.Vector3(pos.x, pos.y + EYE, pos.z);
