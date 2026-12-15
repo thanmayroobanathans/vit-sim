@@ -41,7 +41,8 @@ function studentMaterial() {
     fragmentShader: /* glsl */`${LIGHT}${FOG}
       varying vec3 vCol, vN, vWorld;
       void main() {
-        gl_FragColor = vec4(fog(twoTone(vCol, normalize(vN), 1.0), vWorld), 1.0);
+        vec3 nn = normalize(vN);
+        gl_FragColor = vec4(fog(twoTone(vCol, nn, shadowAt(vWorld + nn * 0.08)), vWorld), 1.0);
         #include <colorspace_fragment>
       }`,
   });

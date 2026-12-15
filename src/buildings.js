@@ -222,7 +222,7 @@ function buildingMaterial() {
           }
         }
         float fade = clamp(1.0 - length(vWorld - cameraPosition) / 2500.0, 0.25, 1.0); // lit windows survive the fog
-        gl_FragColor = vec4(fog(twoTone(col, n, 1.0), vWorld) + emit * fade, 1.0);
+        gl_FragColor = vec4(fog(twoTone(col, n, shadowAt(vWorld + n * 0.12)), vWorld) + emit * fade, 1.0);
         #include <colorspace_fragment>
       }`,
   });

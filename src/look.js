@@ -32,6 +32,9 @@ export const U = {
   uFog: { value: new THREE.Vector4(0.00022, ...palette.fogHeight) }, uFogDesat: { value: palette.fogDesat },
   uSkyTop: { value: lin('#3f86d1') }, uSkyMid: { value: lin('#7fb2e0') }, uSunColor: { value: lin('#fff1d6') },
   uNight: { value: 0 }, uWindow: { value: lin(palette.window) }, uGlassKey: { value: lin(palette.glass) },
+  // sun shadows (shadows.js fills these on presets that have them; uShadowOn 0 = no map, everything lit)
+  uShadowMap: { value: null }, uShadowMat: { value: new THREE.Matrix4() }, uShadowOn: { value: 0 },
+  uShadowTexel: { value: 1 / 2048 }, uShadowBias: { value: 0.0002 },
 };
 
 // Write the time-of-day table at `hour` into U. uSunDir is where the light comes from: the sun by day, a high moon
@@ -49,8 +52,21 @@ export function applyTime(hour) {
 
 // Two-tone lighting. One sun; each fragment is lit or in shade with a tight terminator. Shade multiplies the
 // surface's own colour (it keeps its hue: red stays red, grass stays green) and never gets brighter than ~60% of lit.
-// There are no shadow maps in the starter; `shadow` is there so you can plug one in (0 = in cast shadow, 1 = lit).
+// `shadow` is shadowAt(world position): the sun depth map from shadows.js (0 = in cast shadow, 1 = lit). Pass the
+// position nudged along the normal (wp + n * 0.12) so a surface never shadows itself (acne).
 export const LIGHT = /* glsl */`
+uniform sampler2D uShadowMap; uniform mat4 uShadowMat; uniform float uShadowOn, uShadowTexel, uShadowBias;
+float shadowAt(vec3 wp) {
+  if (uShadowOn < 0.5) return 1.0;
+  vec4 p = uShadowMat * vec4(wp, 1.0); vec3 q = p.xyz / p.w * 0.5 + 0.5;
+  if (q.x < 0.0 || q.y < 0.0 || q.x > 1.0 || q.y > 1.0 || q.z > 1.0) return 1.0;
+  float s = 0.0; // 3x3 tent-ish filter: soft, never blocky
+  for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++)
+    s += step(q.z - uShadowBias, texture2D(uShadowMap, q.xy + vec2(float(i), float(j)) * uShadowTexel).r);
+  s /= 9.0;
+  float edge = max(abs(q.x * 2.0 - 1.0), abs(q.y * 2.0 - 1.0));
+  return mix(s, 1.0, smoothstep(0.75, 1.0, edge)); // fades out toward the rim: no shadow ends in a line
+}
 uniform vec3 uSunDir, uSunTint, uShadeMul, uBounce;
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 vec3 twoTone(vec3 albedo, vec3 n, float shadow) {
@@ -112,7 +128,7 @@ export function solidMaterial() {
       uniform vec3 uWindow, uGlassKey; uniform float uNight;
       varying vec3 vCol, vN, vWorld;
       void main() {
-        vec3 col = fog(twoTone(vCol, normalize(vN), 1.0), vWorld);
+        vec3 nn = normalize(vN), col = fog(twoTone(vCol, nn, shadowAt(vWorld + nn * 0.12)), vWorld);
         // landmark glass (painted exactly palette.glass): about half the panes light up at night, like buildings.js
         if (all(lessThan(abs(vCol - uGlassKey), vec3(0.002))) && uNight > 0.0) {
           vec3 cell = floor(vec3(vWorld.x / 2.8, vWorld.y / 3.6, vWorld.z / 2.8));

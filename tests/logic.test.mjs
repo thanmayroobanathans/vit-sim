@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sample, sunVector, lightVector, parseTime, PRESETS as TIMES } from '../src/tod.js';
 import { buildPlaces, slug } from '../src/places.js';
-import { bootPreset, pixelRatio, autoScale, lodTier } from '../src/quality.js';
+import { bootPreset, pixelRatio, autoScale, lodTier, shadowFrame } from '../src/quality.js';
 import { stick, STICK_R } from '../src/touch.js';
 
 test('time of day: sun high at noon, low at golden hour, set by dusk; night is night', () => {
@@ -126,4 +126,16 @@ test('gait: real-data curves, cyclic, stride-matched cadence', async () => {
   assert.ok(armAngles(0, 0).shoulder < 0 && armAngles(0.5, 0).shoulder > 0);
   assert.ok(armAngles(0.3, 1).elbow > armAngles(0.3, 0).elbow);
   assert.ok(Math.abs(pelvisBob(0, 0)) < 0.06 && Math.abs(pelvisBob(0.5, 1)) < 0.06);
+});
+
+test('shadow frame: snapped to texels, stable under sub-texel moves, orthonormal', () => {
+  const sun = [0.4, 0.8, -0.45], a = shadowFrame(sun, [10, 2, 30], 180, 2048), b = shadowFrame(sun, [10.03, 2, 30.02], 180, 2048);
+  const dot = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+  assert.ok(Math.abs(dot(a.right, a.up)) < 1e-9 && Math.abs(dot(a.right, a.forward)) < 1e-9 && Math.abs(dot(a.up, a.forward)) < 1e-9);
+  // across the light (right/up) the centre only moves in whole texels; a 3 cm step is under one 8.8 cm texel
+  for (const axis of ['right', 'up']) {
+    const d = dot(b.center, a[axis]) - dot(a.center, a[axis]);
+    assert.ok(Math.abs(d / a.texel - Math.round(d / a.texel)) < 1e-6);
+  }
+  assert.deepEqual(shadowFrame([0, 1, 0], [0, 0, 0], 100, 1000).forward, [-0, -1, -0]); // overhead sun still has a basis
 });

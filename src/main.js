@@ -16,6 +16,10 @@ import { buildSky } from './sky.js';
 import { createPlayer } from './player.js';
 import { installDebug } from './debug.js';
 import { LANDMARKS, buildLandmarks } from './landmarks/index.js';
+import { createShadows } from './shadows.js';
+import { buildGrass } from './grass.js';
+import { buildProps } from './props.js';
+import { buildWater } from './water.js';
 import { inside } from './geom.js';
 import { applyTime } from './look.js';
 import { PRESETS as TIMES, parseTime } from './tod.js';
@@ -85,6 +89,10 @@ async function main() {
   const trees = buildTrees(data, heightAt, buildings, ground, P.treeFar);
   const sky = buildSky();
   scene.add(trees.group, sky.mesh);
+  const ctx = { THREE, data, heightAt, buildings, ground, preset, scene };
+  const extras = [buildGrass(ctx), buildProps(ctx), buildWater(ctx)]; // look-pass modules, one owner each
+  for (const e of extras) scene.add(e.group);
+  const shadows = createShadows(renderer, scene, P.shadowMap, { hide: [sky.mesh] });
 
   const intent = { x: 0, y: 0, run: false, lookX: 0, lookY: 0, jump: false };
   const player = createPlayer({ camera, dom: canvas, heightAt, buildings, intent });
@@ -212,7 +220,7 @@ async function main() {
     const fc = window.toolkit?.freeCam; // debug: a free camera { pos: [x, y, z], at: [x, y, z] }
     if (playing) { if (!maps.isOpen()) player.update(dt); } else flyover(dt);
     if (fc) { camera.position.set(...fc.pos); camera.lookAt(...fc.at); }
-    sky.update(camera.position); trees.update(camera.position);
+    sky.update(camera.position); trees.update(camera.position); for (const e of extras) e.update(camera, dt); shadows.update(camera);
     if (playing) {
       const now = performance.now();
       updatePlace(now); maps.drawMini(now);
@@ -221,7 +229,7 @@ async function main() {
     }
     renderer.render(scene, camera);
   };
-  const info = { name, preset, buildings: buildings.stats, landmarks: landmarks.stats, trees: trees.stats, places: places.list.length };
+  const info = { name, preset, shadows: shadows.stats, grass: extras[0].stats, props: extras[1].stats, water: extras[2].stats, buildings: buildings.stats, landmarks: landmarks.stats, trees: trees.stats, places: places.list.length };
   if (qs.has('debug')) {
     installDebug({ renderer, frame, player, heightAt, info });
     const r = renderer.info; // for the qa-release canvas inspector

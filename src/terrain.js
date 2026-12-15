@@ -74,7 +74,7 @@ export function buildTerrain(field, groundTex) {
         vec3 albedo = off ? uEdge : texture2D(uMap, vec2(uv.x, 1.0 - uv.y)).rgb;
         // softened normal: the DEM's small bumps (roofs and canopy in a surface model) must not throw shade at low sun
         vec3 n = normalize(mix(normalize(vN), vec3(0.0, 1.0, 0.0), 0.65));
-        gl_FragColor = vec4(fog(twoTone(albedo, n, 1.0), vWorld), 1.0);
+        gl_FragColor = vec4(fog(twoTone(albedo, n, shadowAt(vWorld + n * 0.12)), vWorld), 1.0);
         #include <colorspace_fragment>
       }`,
   });
