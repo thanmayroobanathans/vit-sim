@@ -221,6 +221,7 @@ function buildingMaterial() {
             emit = uWindow * uNight * mix(litFar, litNear, detail) * 1.4;
           }
         }
+        if (kind > 0.5) col *= mix(0.72, 1.0, smoothstep(0.0, 2.6, v));    // walls darken toward the ground (baked AO)
         float fade = clamp(1.0 - length(vWorld - cameraPosition) / 2500.0, 0.25, 1.0); // lit windows survive the fog
         gl_FragColor = vec4(fog(twoTone(col, n, shadowAt(vWorld + n * 0.12)), vWorld) + emit * fade, 1.0);
         #include <colorspace_fragment>

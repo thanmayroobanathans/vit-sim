@@ -2,7 +2,7 @@
 //
 // Order matters (later paints over earlier): base ground, lawns and parks, woods, pitches, paving, water, then roads,
 // paths and steps as round-capped strokes of their real width. Variation at two scales (big soft patches, small dabs)
-// keeps large lawns from reading as flat fills. A second, coarse mask (1 px per metre) records where trees must not
+// keeps large lawns from reading as flat fills. Last, a soft contact shade round every building grounds it. A second, coarse mask (1 px per metre) records where trees must not
 // grow (paths, roads, water, pitches, paving); trees.js asks it through blocked(x, z).
 import * as THREE from 'three';
 import { palette } from './look.js';
@@ -51,6 +51,16 @@ export function paintGround(data, field, renderer) {
     ctx.fillStyle = r() < 0.5 ? 'rgba(0,0,0,0.035)' : 'rgba(255,255,255,0.035)';
     ctx.fillRect(r() * canvas.width, r() * canvas.height, 1 + r() * 2 * s, 1 + r() * 2 * s);
   }
+  // contact shade: a soft dark halo hugging every building footprint (baked ambient occlusion, free on every preset).
+  // Only the blurred shadow of each footprint is drawn: the shape itself is pushed far off the canvas.
+  const off = canvas.width + 1000, X = x => (x - field.x0) * s, Z = z => (z - field.z0) * s;
+  ctx.save(); ctx.shadowColor = 'rgba(40,30,20,0.42)'; ctx.shadowBlur = 3.5 * s; ctx.shadowOffsetX = off; ctx.fillStyle = '#000';
+  for (const b of data.buildings) {
+    ctx.beginPath();
+    for (const r of b.rings.map(toPts)) { ctx.moveTo(X(r[0][0]) - off, Z(r[0][1])); for (const q of r) ctx.lineTo(X(q[0]) - off, Z(q[1])); ctx.closePath(); }
+    ctx.fill('evenodd');
+  }
+  ctx.restore();
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
