@@ -17,6 +17,7 @@ import { createPlayer } from './player.js';
 import { installDebug } from './debug.js';
 import { LANDMARKS, buildLandmarks } from './landmarks/index.js';
 import { createShadows } from './shadows.js';
+import { createPost } from './post.js';
 import { buildGrass } from './grass.js';
 import { buildProps } from './props.js';
 import { buildWater } from './water.js';
@@ -93,6 +94,7 @@ async function main() {
   const extras = [buildGrass(ctx), buildProps(ctx), buildWater(ctx)]; // look-pass modules, one owner each
   for (const e of extras) scene.add(e.group);
   const shadows = createShadows(renderer, scene, P.shadowMap, { hide: [sky.mesh] });
+  const post = createPost(renderer, scene, camera, preset);
 
   const intent = { x: 0, y: 0, run: false, lookX: 0, lookY: 0, jump: false };
   const player = createPlayer({ camera, dom: canvas, heightAt, buildings, intent });
@@ -203,7 +205,7 @@ async function main() {
   const resize = () => {
     const w = innerWidth || 1280, h = innerHeight || 800; // a hidden pane can report 0x0
     renderer.setPixelRatio(pixelRatio(w, h, devicePixelRatio || 1, preset, scale));
-    renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix();
+    renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); post.resize(w, h);
   };
   addEventListener('resize', resize); resize();
   function auto(ms) {
@@ -227,9 +229,9 @@ async function main() {
       const h = Math.floor(hour), m = Math.floor((hour - h) * 60);
       $('clock').textContent = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
     }
-    renderer.render(scene, camera);
+    post.render(dt);
   };
-  const info = { name, preset, shadows: shadows.stats, grass: extras[0].stats, props: extras[1].stats, water: extras[2].stats, buildings: buildings.stats, landmarks: landmarks.stats, trees: trees.stats, places: places.list.length };
+  const info = { name, preset, post: post.stats, shadows: shadows.stats, grass: extras[0].stats, props: extras[1].stats, water: extras[2].stats, buildings: buildings.stats, landmarks: landmarks.stats, trees: trees.stats, places: places.list.length };
   if (qs.has('debug')) {
     installDebug({ renderer, frame, player, heightAt, info });
     const r = renderer.info; // for the qa-release canvas inspector

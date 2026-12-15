@@ -60,10 +60,18 @@ float shadowAt(vec3 wp) {
   if (uShadowOn < 0.5) return 1.0;
   vec4 p = uShadowMat * vec4(wp, 1.0); vec3 q = p.xyz / p.w * 0.5 + 0.5;
   if (q.x < 0.0 || q.y < 0.0 || q.x > 1.0 || q.y > 1.0 || q.z > 1.0) return 1.0;
-  float s = 0.0; // 3x3 tent-ish filter: soft, never blocky
-  for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++)
-    s += step(q.z - uShadowBias, texture2D(uShadowMap, q.xy + vec2(float(i), float(j)) * uShadowTexel).r);
-  s /= 9.0;
+  // 2x2 bilinear-weighted comparisons at four points 1 texel apart: smooth edges, no texel stair-steps
+  vec2 t = q.xy / uShadowTexel - 0.5, f = fract(t), base = (floor(t) + 0.5) * uShadowTexel;
+  float s = 0.0;
+  for (int i = -1; i <= 1; i += 2) for (int j = -1; j <= 1; j += 2) {
+    vec2 o = base + vec2(float(i), float(j)) * 0.5 * uShadowTexel;
+    float a = step(q.z - uShadowBias, texture2D(uShadowMap, o).r);
+    float b = step(q.z - uShadowBias, texture2D(uShadowMap, o + vec2(uShadowTexel, 0.0)).r);
+    float c = step(q.z - uShadowBias, texture2D(uShadowMap, o + vec2(0.0, uShadowTexel)).r);
+    float d = step(q.z - uShadowBias, texture2D(uShadowMap, o + vec2(uShadowTexel)).r);
+    s += mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+  }
+  s *= 0.25;
   float edge = max(abs(q.x * 2.0 - 1.0), abs(q.y * 2.0 - 1.0));
   return mix(s, 1.0, smoothstep(0.75, 1.0, edge)); // fades out toward the rim: no shadow ends in a line
 }

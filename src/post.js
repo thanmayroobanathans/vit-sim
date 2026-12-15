@@ -1,0 +1,49 @@
+// post.js: the film finish on High (Low renders straight to the screen). Order: the scene in linear HDR (half float,
+// 4x MSAA) -> a soft bloom that only catches real highlights (lit windows, lamps, the sun's glint) -> one film pass:
+// exposure, a per-channel highlight shoulder (colour pales toward white as it burns, never clips), a slight warm
+// grade with a lifted cool toe, a gentle vignette and fine grain stepping at 24 fps, strongest in the midtones.
+// No outlines, no posterize, no chromatic aberration: the painterly work lives in the materials.
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+
+const FILM = {
+  uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uRes: { value: new THREE.Vector2(1, 1) },
+    uExposure: { value: 1.0 }, uShoulder: { value: 0.8 }, uVignette: { value: 0.22 }, uGrain: { value: 0.035 } },
+  vertexShader: /* glsl */`varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: /* glsl */`
+    uniform sampler2D tDiffuse; uniform float uTime, uExposure, uShoulder, uVignette, uGrain; uniform vec2 uRes;
+    varying vec2 vUv;
+    float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+    void main() {
+      vec3 c = texture2D(tDiffuse, vUv).rgb * uExposure;
+      vec3 over = max(c - uShoulder, 0.0), room = vec3(1.0 - uShoulder);
+      c = min(c, vec3(uShoulder)) + room * (1.0 - exp(-over / room));          // per-channel shoulder: no hard clip
+      c = c * vec3(1.02, 1.0, 0.975) + vec3(0.004, 0.006, 0.012) * (1.0 - c); // warm gain, lifted cool toe
+      float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+      c = mix(vec3(l), c, 1.06);                                               // a touch of midtone saturation
+      vec2 d = (vUv - 0.5) * vec2(uRes.x / uRes.y, 1.0);
+      c *= 1.0 - uVignette * smoothstep(0.35, 0.95, length(d));
+      float g = hash(floor(vUv * uRes) + floor(uTime * 24.0) * vec2(37.0, 17.0)) - 0.5;
+      c += g * uGrain * 4.0 * l * (1.0 - l);                                   // film grain, midtones only
+      gl_FragColor = vec4(max(c, 0.0), 1.0);
+      #include <colorspace_fragment>
+    }`,
+};
+
+export function createPost(renderer, scene, camera, preset) {
+  if (preset !== 'high') return { render() { renderer.render(scene, camera); }, resize() {}, stats: { film: false } };
+  const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
+  const composer = new EffectComposer(renderer, target);
+  const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.22, 0.45, 0.98); // strength, radius, threshold (linear)
+  const film = new ShaderPass(FILM);
+  composer.addPass(new RenderPass(scene, camera)); composer.addPass(bloom); composer.addPass(film);
+  let time = 0;
+  return {
+    render(dt) { time += dt; film.uniforms.uTime.value = time; composer.render(dt); },
+    resize(w, h) { composer.setPixelRatio(renderer.getPixelRatio()); composer.setSize(w, h); film.uniforms.uRes.value.set(w * renderer.getPixelRatio(), h * renderer.getPixelRatio()); },
+    stats: { film: true, bloom: true },
+  };
+}
