@@ -182,7 +182,7 @@ function poolMesh(THREE, look, spots, heightAt) {
     vertexShader: /* glsl */`
       attribute vec2 aP; attribute float aI; varying vec2 vP; varying float vI; varying vec3 vWorld;
       void main() { vP = aP; vI = aI; vWorld = position; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }`,
-    fragmentShader: /* glsl */`${FOG}
+    fragmentShader: /* glsl */`uniform vec3 uSunDir; ${FOG}
       uniform vec3 uPool; uniform float uNight; varying vec2 vP; varying float vI; varying vec3 vWorld;
       void main() {
         float f = clamp(1.0 - dot(vP, vP), 0.0, 1.0); f *= f;

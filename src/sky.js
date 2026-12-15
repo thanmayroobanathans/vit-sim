@@ -111,8 +111,8 @@ export function buildSky() {
         // fair-weather cumulus on a flat cloud deck: big shapes eroded by detail, drifting slowly west-north-west
         vec2 wind = uSkyTime * vec2(-0.0009, -0.0003), uv = d.xz / (up + 0.1) * 0.32 + wind;
         float detail = texture2D(uSkyNoise, uv * 3.7 - wind * 1.5).g;
-        float n = texture2D(uSkyNoise, uv).r - (1.0 - detail) * 0.24;
-        float ns = texture2D(uSkyNoise, uv + normalize(uSunTrue.xz + 1e-5) * 0.03).r - (1.0 - detail) * 0.24;
+        float n = texture2D(uSkyNoise, uv).r - (1.0 - detail) * 0.18;
+        float ns = texture2D(uSkyNoise, uv + normalize(uSunTrue.xz + 1e-5) * 0.03).r - (1.0 - detail) * 0.18;
         float cover = mix(0.44, 0.0, uRain);
         float dens = smoothstep(cover, cover + 0.12, n) * smoothstep(0.015, 0.14, d.y);
         float lit = smoothstep(-0.04, 0.07, n - ns) * (1.0 - 0.35 * smoothstep(cover + 0.12, cover + 0.4, n)); // thinner toward the sun = sunlit
