@@ -3,6 +3,12 @@
 Source of truth between sessions (this VM's files don't persist). A fresh session continues from:
 "Continue the VIT simulator from PROGRESS.md". Read `DESIGN.md` first, then this file top to bottom.
 
+## Status (2026-12-24, v0.6)
+
+- **v0.6 shipped**: every building of 50 m2 or more can be walked into (ground floor). See Phase log.
+- Open: where a landmark's facade is set back from its OSM footprint (arcades), interior walls stand a little
+  outside the facade; upper floors and stairs are not built; doors are placed by rule, not from OSM entrances.
+
 ## Status (2026-12-24, v0.5)
 
 - **v0.5 shipped**: the world now runs west to Katpadi Junction (bbox 12.9650,79.1300,12.9788,79.1704; origin moved
@@ -298,6 +304,25 @@ console errors, WebGL error 0, 8 landmark draw calls, 59k landmark triangles.
 Phone spots: `?play&at=tt&time=golden`, `?play&at=main-gate-fountain&time=noon`, `?play&at=tt&time=night`.
 
 **Next**: the look pass (sun shadows, film post, branching trees, grass tufts, camera rig), then bike + Class Dash.
+
+### v0.6: walk into buildings (2026-12-24)
+
+- `src/plan.js` (pure, `tests/plan.test.mjs`): a ground-floor plan for any footprint. Turned to its longest wall,
+  1 m cells; 12 m+ deep buildings get a 3 m corridor along the long axis, open at both ends (the entrances),
+  rooms either side (8 m classrooms, 4 m hostel rooms, 14 m halls), each room a door to the corridor or to a
+  reached neighbour; shallow buildings are one hall with a door on the side facing the nearest path. Walls are
+  merged runs; furniture by kind (desks + benches in rows facing a board; beds, tables, cupboards; long tables;
+  a ceiling light per room). Kind from the building archetype (academic/admin: class, hostel, else hall).
+- `src/interiors.js`: built when you come within 35 m (two a frame, up to 8 live, freed past 70 m): floor and
+  ceiling per cell, thin inner walls, the inner face of the outer walls set 0.1 m in (no fighting with the facade)
+  with windows every 3 m, a dark doorway + frame on the outside at each entrance, furniture. Rooms are drawn only
+  within 12 m; doorways whenever live. Own flat indoor material (no sun), layer 1 (no shadow pass).
+- `player.js`: a building with a live plan collides on its walls (with doorway gaps), not its footprint; the camera
+  stays under the ceiling and does not pass through walls (`interiors.blocks`, `ceilingAt`). `main.js` hides a
+  landmark's outside model while you are inside it (their own floor slabs would cover the ceiling).
+- Checks: bot walked into SJT through its entrance (corridor, classrooms with desks and boards, windows) and the
+  MH P corridor at night (rooms with beds); all node tests; `tools/check.mjs` OK. SJT plan: 21 rooms, 169 walls,
+  1,501 furniture pieces, ~70k triangles while you are inside.
 
 ### v0.5: west to Katpadi Junction, satellite trees, trains through the junction (2026-12-24)
 
