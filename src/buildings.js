@@ -9,7 +9,7 @@
 //   (no textures, no extra geometry), and fades the detail out with distance before it can shimmer.
 // - Landmark ids (src/landmarks/) are skipped here; they still collide via their footprint.
 import * as THREE from 'three';
-import { U, LIGHT, FOG, palette } from './look.js';
+import { U, LIGHT, FOG, DETAIL, palette } from './look.js';
 import { toPts, hash, area, Grid } from './geom.js';
 import { archetype } from './style.js';
 
@@ -191,12 +191,12 @@ function buildingMaterial() {
         vWorld = position; vN = normal; vCol = color; vFac = aFac; vStyle = aStyle;
         gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
       }`,
-    fragmentShader: /* glsl */`${LIGHT}${FOG}
-      uniform vec3 uTrim, uBase, uGlass, uSkyMid, uWindow; uniform float uNight;
+    fragmentShader: /* glsl */`${LIGHT}${DETAIL}${FOG}
+      uniform vec3 uTrim, uBase, uGlass, uWindow; uniform float uNight;
       varying vec3 vWorld, vN, vCol; varying vec4 vFac, vStyle;
       void main() {
         vec3 n = normalize(vN), col = vCol, emit = vec3(0.0);
-        float u = vFac.x, v = vFac.y, top = vFac.z, kind = vFac.w;
+        float u = vFac.x, v = vFac.y, top = vFac.z, kind = vFac.w, glassAmt = 0.0;
         if (kind > 0.5) {
           float fw = max(fwidth(u), fwidth(v)) + 1e-4;
           float detail = 1.0 - smoothstep(0.12, 0.5, fw);                 // fade fine lines out with distance
@@ -214,11 +214,33 @@ function buildingMaterial() {
             vec3 near = mix(mix(col, uTrim, frame), g, glass);
             vec3 far = mix(col, uGlass, on * ww * wh / (bay * fh) * 0.8);  // the average a distant facade reads as
             col = mix(far, near, detail);
+            glassAmt = mix(on * ww * wh / (bay * fh) * 0.8, glass, detail);
             // night: about half the windows lit, chosen per window from the floor, bay and building seed (no sin hash)
             float seed = (kind - 1.0) * 2.5;
             float pick = fract(fl * 0.6180339 + floor(u / bay) * 0.7548776 + seed * 13.17 + fl * floor(u / bay) * 0.0123);
             float litNear = glass * step(0.45, pick), litFar = on * ww * wh / (bay * fh) * 0.55;
             emit = uWindow * uNight * mix(litFar, litNear, detail) * 1.4;
+          }
+        }
+        if (uRealism > 0.5) {
+          gGloss = glassAmt * 0.95;                                          // glass mirrors the sky and the sun
+          col = mix(col, col * 0.45, glassAmt);                              // and shows little of the dim room behind
+          // each pane sits a hair off true: reflections break up pane by pane instead of one flat mirror
+          float pane = fract(floor(u / max(vStyle.z, 0.5)) * 0.7548776 + floor(v / max(vStyle.x, 0.5)) * 0.5698403);
+          vec3 tw = normalize(cross(vec3(0.0, 1.0, 0.0), n) + vec3(1e-4, 0.0, 0.0));
+          n = normalize(n + (tw * (pane - 0.5) * 0.12 + vec3(0.0, fract(pane * 7.31) - 0.5, 0.0) * 0.08) * glassAmt);
+          if (uDetailOn > 0.5) {
+            bool wall = kind > 0.5;
+            vec2 tp = wall ? vec2(u, v) / 2.6 : vWorld.xz / 3.5;
+            vec4 wd = texture2D(uWallDet, tp);
+            col *= mix(1.0, (wall ? wd.r : wd.g) * 2.0, 0.75 * (1.0 - glassAmt));
+            if (uDetailOn > 1.5) {
+              vec4 wn = texture2D(uWallNrm, tp);
+              float k = 0.55 * (1.0 - glassAmt) * (1.0 - smoothstep(25.0, 110.0, distance(vWorld, cameraPosition)));
+              vec3 t = normalize(cross(vec3(0.0, 1.0, 0.0), n) + vec3(1e-4, 0.0, 0.0));
+              vec2 g = wall ? nrm2(wn.xy) : nrm2(wn.zw);
+              n = normalize(n + (wall ? t * g.x + vec3(0.0, g.y, 0.0) : vec3(g.x, 0.0, -g.y)) * k);
+            }
           }
         }
         if (kind > 0.5) col *= mix(0.72, 1.0, smoothstep(0.0, 2.6, v));    // walls darken toward the ground (baked AO)

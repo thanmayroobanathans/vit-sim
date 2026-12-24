@@ -3,6 +3,25 @@
 Source of truth between sessions (this VM's files don't persist). A fresh session continues from:
 "Continue the VIT simulator from PROGRESS.md". Read `DESIGN.md` first, then this file top to bottom.
 
+## Status (2026-12-24, v0.7)
+
+- **v0.7 shipped**: realistic look (default; Settings > Look > Painted brings back the two-tone style), Ultra preset,
+  installable apps, production website build.
+  - Light (look.js realLight): Lambert sun, sky-dome ambient plus warm ground bounce, Blinn-Phong highlights,
+    Fresnel sky reflection with Schlick-roughness (only glossy things mirror at grazing angles); glass panes mirror
+    the sky pane by pane; foliage lit on the side you see. Post on High/Ultra: ACES filmic + grade; Ultra adds GTAO.
+  - Surface detail (textures.js, tools/pack_textures.py): Poly Haven CC0 scans packed into 5 WebP files; ground class
+    (grass, laterite, asphalt, paving) read from the painted colour; normals on High/Ultra. Low 106 KB, Ultra 730 KB.
+  - Presets: Ultra = 4096 shadow map over 300 m, 2400 m trees, 8.3 MP, GTAO. Auto picks Ultra for a discrete GPU
+    (quality.js gpuClass), High for flagship phone GPUs, else Low/High as before.
+  - Website: tools/build_site.mjs (esbuild): one 254 KB-gzip bundle instead of ~50 module requests; only runtime
+    data ships (no raw/ or dem/); modulepreload + data preload; service worker (sw.js) for offline and instant
+    repeat visits; web app manifest + icons (installable from the browser).
+  - Apps (.github/workflows/apps.yml, apps/): tag vX.Y.Z -> Android APK (Capacitor 6, debug-signed) + Windows
+    installer and portable EXE (Electron 33, unsigned) on a GitHub Release.
+- Open: trees are still low-poly leaf cards (the most game-like thing left); no SSAO on High; the APK is
+  debug-signed (a Play Store build needs a release keystore kept as a repo secret, never committed).
+
 ## Status (2026-12-24, v0.6)
 
 - **v0.6 shipped**: every building of 50 m2 or more can be walked into (ground floor). See Phase log.

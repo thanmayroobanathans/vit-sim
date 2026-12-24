@@ -6,13 +6,26 @@
 
 export const PRESETS = {
   low:  { aa: false, maxDpr: 1.25, maxPx: 1.0e6, treeFar: 700,  targetMs: 1000 / 30, shadowMap: 0 },
-  high: { aa: true,  maxDpr: 2,    maxPx: 3.7e6, treeFar: 1600, targetMs: 1000 / 60, shadowMap: 2048 },
+  high: { aa: true,  maxDpr: 2,    maxPx: 3.7e6, treeFar: 1600, targetMs: 1000 / 60, shadowMap: 2048, shadowSize: 180 },
+  // Ultra: desktop graphics cards. Bigger, sharper sun shadows, ground-truth ambient occlusion, 4K-class pixels.
+  ultra: { aa: true, maxDpr: 2,    maxPx: 8.3e6, treeFar: 2400, targetMs: 1000 / 60, shadowMap: 4096, shadowSize: 300, ao: true },
 };
 
-// 'low' | 'high' | 'auto' -> the preset to boot with. Touch-first devices start on Low.
-export function bootPreset(choice, touch) {
-  if (choice === 'low' || choice === 'high') return choice;
-  return touch ? 'low' : 'high';
+// A GPU's unmasked renderer string -> 'desktop' (a discrete or Apple-silicon GPU), 'mobile' (a flagship phone or tablet
+// GPU), or '' (integrated, older or unknown). Only steers Auto; Settings can always pick any preset.
+export function gpuClass(str = '') {
+  const s = String(str);
+  if (/NVIDIA|GeForce|Quadro|RTX|Radeon (RX|Pro)|AMD Radeon(?!(\(TM\))? ?(Graphics|Vega \d))|Arc\(TM\)|Intel\(R\) Arc|Apple M\d/i.test(s)) return 'desktop';
+  if (/Adreno \(TM\) (6[5-9]\d|7\d\d|8\d\d)|Immortalis|Mali-G(7[1-9]|71[05]|72[05]|9\d\d)|Xclipse|Apple GPU/i.test(s)) return 'mobile';
+  return '';
+}
+
+// 'low' | 'high' | 'ultra' | 'auto' -> the preset to boot with. Auto: touch-first devices start on Low (High on a
+// flagship GPU); computers on High (Ultra with a discrete graphics card). gpu: gpuClass() of this device.
+export function bootPreset(choice, touch, gpu = '') {
+  if (choice in PRESETS) return choice;
+  if (touch) return gpu ? 'high' : 'low';
+  return gpu === 'desktop' ? 'ultra' : 'high';
 }
 
 // Pixel ratio for a CSS size: capped by the preset's dpr and total pixels, times the Auto render scale.

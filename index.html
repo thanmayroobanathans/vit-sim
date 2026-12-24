@@ -4,7 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#16120e">
-<title>Before the Bell</title>
+<meta name="description" content="Walk, ride and explore a 1:1 3D VIT Vellore campus in your browser. Unofficial fan project.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>VIT Vellore Simulator</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%277%27 fill=%27%23241e18%27/%3E%3Ccircle cx=%2716%27 cy=%2716%27 r=%278%27 fill=%27none%27 stroke=%27%23ff7a2f%27 stroke-width=%273%27/%3E%3Cpath d=%27M16 11v5l3 2%27 stroke=%27%23ff7a2f%27 stroke-width=%272.5%27 fill=%27none%27 stroke-linecap=%27round%27/%3E%3C/svg%3E">
 <!-- three.js r170, vendored (MIT, vendor/three/LICENSE). Plain ES modules through an import map: no build step. -->
 <script type="importmap">
@@ -171,7 +176,7 @@
 </div>
 
 <div id="title" class="screen" hidden>
-  <h1>Before<br>the <span>Bell</span></h1>
+  <h1>VIT Vellore<br><span>Simulator</span></h1>
   <p class="tag">A walk around the real VIT Vellore campus, mapped from OpenStreetMap, from noon heat to lit-up hostel nights.</p>
   <div class="menu"><button id="btn-play" class="primary">Play</button><button id="btn-title-settings">Settings</button><button id="btn-credits">Credits</button></div>
   <div class="legal">Unofficial fan project. <strong>Not affiliated with VIT.</strong> Map data © OpenStreetMap contributors.</div>
@@ -180,8 +185,9 @@
 <div id="settings" class="screen" hidden>
   <div class="panel">
     <h2>Settings</h2>
-    <fieldset><legend>Graphics</legend><div class="seg" data-setting="quality"><button data-v="auto">Auto</button><button data-v="low">Low</button><button data-v="high">High</button></div>
-      <p class="note">Low suits phones. Changing it reloads the page.</p></fieldset>
+    <fieldset><legend>Graphics</legend><div class="seg" data-setting="quality"><button data-v="auto">Auto</button><button data-v="low">Low</button><button data-v="high">High</button><button data-v="ultra">Ultra</button></div>
+      <p class="note">Low suits phones, Ultra a gaming PC. Changing it reloads the page.</p></fieldset>
+    <fieldset><legend>Look</legend><div class="seg" data-setting="look"><button data-v="real">Realistic</button><button data-v="painted">Painted</button></div></fieldset>
     <fieldset><legend>Sound</legend><div class="seg" data-setting="sound"><button data-v="on">On</button><button data-v="off">Off</button></div></fieldset>
     <fieldset><legend>Time of day</legend><div class="seg" data-setting="time"><button data-v="cycle">Cycle</button><button data-v="noon">Noon</button><button data-v="golden">Golden hour</button><button data-v="dusk">Dusk</button><button data-v="night">Night</button></div></fieldset>
     <button id="settings-back" class="primary">Done</button>
@@ -194,13 +200,13 @@
     <p>Unofficial fan project. Not affiliated with, or endorsed by, Vellore Institute of Technology. No VIT logos or marks are used.</p>
     <p>Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>, under the Open Database License. The game's map data is a derived database, also under the ODbL.</p>
     <p id="credit-dem"></p>
-    <p>Built on the campus toolkit by the Stanford Simulator contributors (MIT). Rendering by three.js (MIT).</p>
+    <p>Built on the campus toolkit by the Stanford Simulator contributors (MIT). Rendering by three.js (MIT). Surface textures from <a href="https://polyhaven.com" target="_blank" rel="noopener">Poly Haven</a> (CC0).</p>
     <p class="note">Sounds are synthesised in the browser. Generated art, models and audio: none yet in this version.</p>
     <button id="credits-back" class="primary">Back</button>
   </div>
 </div>
 
-<div id="loading"><div class="mark">Before the Bell</div><div class="track"><div id="bar"></div></div><div id="status">Loading</div></div>
+<div id="loading"><div class="mark">VIT Vellore Simulator</div><div class="track"><div id="bar"></div></div><div id="status">Loading</div></div>
 <script type="module" src="src/main.js"></script>
 </body>
 </html>

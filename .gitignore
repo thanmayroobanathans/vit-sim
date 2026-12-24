@@ -2,3 +2,5 @@
 __pycache__/
 graphify-out/
 data/raw/
+node_modules
+_site/

@@ -1,0 +1,6 @@
+{
+  "appId": "com.vitsim.app",
+  "appName": "VIT Vellore Simulator",
+  "webDir": "www",
+  "android": { "backgroundColor": "#16120e" }
+}

@@ -22,7 +22,6 @@ export const SKY_U = {
 
 // The sky gradient in a direction, shared with the water's reflection. Needs LIGHT and FOG before it.
 export const SKYGRAD = /* glsl */`
-uniform vec3 uSkyTop, uSkyMid;
 vec3 noPurple(vec3 c) { return vec3(min(c.r, c.g * 1.05), c.g, c.b); } // twilight keys turn muted blue, never violet
 vec3 skyGrad(vec3 d) {
   float h = clamp(d.y, -0.2, 1.0);

@@ -5,7 +5,7 @@
 // repeats exactly that: bilinear at the four lattice corners, then the triangle the point falls in. So the player,
 // trees and building pads sit on the drawn surface, never floating or sinking.
 import * as THREE from 'three';
-import { U, LIGHT, FOG, palette } from './look.js';
+import { U, LIGHT, FOG, DETAIL, palette } from './look.js';
 
 export function makeHeightField(t) {
   const { x0, z0, dx, dz, nx, nz, h } = t;
@@ -65,7 +65,7 @@ export function buildTerrain(field, groundTex) {
     vertexShader: /* glsl */`
       varying vec3 vWorld, vN;
       void main() { vWorld = position; vN = normal; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }`,
-    fragmentShader: /* glsl */`${LIGHT}${FOG}
+    fragmentShader: /* glsl */`${LIGHT}${DETAIL}${FOG}
       uniform sampler2D uMap; uniform vec4 uRect; uniform vec3 uEdge;
       varying vec3 vWorld, vN;
       void main() {
@@ -74,6 +74,25 @@ export function buildTerrain(field, groundTex) {
         vec3 albedo = off ? uEdge : texture2D(uMap, vec2(uv.x, 1.0 - uv.y)).rgb;
         // softened normal: the DEM's small bumps (roofs and canopy in a surface model) must not throw shade at low sun
         vec3 n = normalize(mix(normalize(vN), vec3(0.0, 1.0, 0.0), 0.65));
+        if (uDetailOn > 0.5 && uRealism > 0.5 && !off) {
+          // what this ground is, read from its painted colour: warm greys are road (dark) or paving and paths
+          // (light); coloured ground is grass when green leads, red laterite soil otherwise
+          float mx = max(albedo.r, max(albedo.g, albedo.b)), sat = (mx - min(albedo.r, min(albedo.g, albedo.b))) / max(mx, 1e-3);
+          float grey = 1.0 - smoothstep(0.42, 0.55, sat), road = grey * (1.0 - smoothstep(0.2, 0.32, luma(albedo)));
+          float green = smoothstep(-0.04, 0.03, albedo.g - albedo.r * 0.95);
+          vec4 w = vec4((1.0 - grey) * green, (1.0 - grey) * (1.0 - green), road, grey - road);
+          // two scales, the second turned, mixed by a slow macro pattern: no visible repeat
+          vec2 p1 = vWorld.xz / 3.2, p2 = mat2(0.8, -0.6, 0.6, 0.8) * vWorld.xz / 11.0;
+          float m = texture2D(uGroundDet, vWorld.xz / 97.0).g;
+          vec4 d = mix(texture2D(uGroundDet, p1), texture2D(uGroundDet, p2), 0.3 + 0.3 * m);
+          albedo *= mix(1.0, dot(d, w) * 2.0, 0.9) * mix(0.88, 1.12, m);
+          if (uDetailOn > 1.5) {
+            vec4 na = texture2D(uGroundNrmA, p1), nb = texture2D(uGroundNrmB, p1);
+            vec2 g = nrm2(na.xy) * w.x + nrm2(na.zw) * w.y + nrm2(nb.xy) * w.z + nrm2(nb.zw) * w.w;
+            float fade = 1.0 - smoothstep(30.0, 140.0, distance(vWorld, cameraPosition));
+            n = normalize(n + vec3(g.x, 0.0, -g.y) * 0.85 * fade);
+          }
+        }
         gl_FragColor = vec4(fog(twoTone(albedo, n, shadowAt(vWorld + n * 0.12)), vWorld), 1.0);
         #include <colorspace_fragment>
       }`,

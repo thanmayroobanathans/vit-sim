@@ -23,7 +23,7 @@
 // OSM natural=tree points (species by setting: by a road, by a building, open), keeping crowns apart. Nothing lands on paths, roads, water, pitches, paving or inside buildings. Beside paths
 // the canopy is lifted above head height.
 import * as THREE from 'three';
-import { U, LIGHT, FOG } from './look.js';
+import { U, LIGHT, FOG, DETAIL } from './look.js';
 import { toPts, inside, rng, hash, Grid, closest } from './geom.js';
 import { SPECIES, SPACING, pickSpecies, lodRanges, tierRange, tierWindow } from './trees-lod.js';
 
@@ -262,16 +262,24 @@ function treeMaterial([lo, hi, bLo, bHi]) {
         vN = normalize(mat3(m) * normal);
         gl_Position = projectionMatrix * viewMatrix * wp;
       }`,
-    fragmentShader: /* glsl */`${LIGHT}${FOG}
+    fragmentShader: /* glsl */`${LIGHT}${DETAIL}${FOG}
       varying vec3 vCol, vN, vWorld; varying vec2 vFade; varying float vLeaf;
       void main() {
         float g = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))); // interleaved gradient noise
         if (g >= vFade.y || g < 1.0 - vFade.x) discard; // complementary masks: the next tier fills exactly these pixels
         vec3 v = vWorld - cameraPosition; float dist = length(v);
         if (vLeaf > 0.5 && dist < 0.8 + 1.4 * g) discard; // leaves at the lens dissolve
-        vec3 n = normalize(vN);
+        vec3 n = normalize(vN), alb = vCol;
         float sh = shadowAt(vWorld + n * 0.12);
-        vec3 col = twoTone(vCol, n, sh);
+        if (uRealism > 0.5 && vLeaf > 0.5) {
+          // realistic foliage: crown facets soften toward the sky, and a leafy grain (the grass scan, sampled
+          // across the crown in world space) breaks each flat panel into clumps of light and dark leaves
+          if (!gl_FrontFacing) n = -n;                                    // two-sided leaf cards: light the side we see
+          n = normalize(mix(n, normalize(vec3(n.x, abs(n.y) + 0.6, n.z)), 0.45));
+          float lf = texture2D(uGroundDet, vWorld.xz * 0.42 + vec2(vWorld.y * 0.31, -vWorld.y * 0.23)).r * 2.0;
+          alb *= mix(1.0, lf, 0.6 * (1.0 - smoothstep(60.0, 220.0, dist)));
+        }
+        vec3 col = twoTone(alb, n, sh);
         float back = pow(max(dot(v / max(dist, 1e-3), uSunDir), 0.0), 3.0); // thin leaves glow against the sun
         col += vCol * uSunTint * vec3(1.0, 0.92, 0.55) * (0.4 * back * sh * vLeaf);
         gl_FragColor = vec4(fog(col, vWorld), 1.0);

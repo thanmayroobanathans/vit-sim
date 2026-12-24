@@ -1,0 +1,19 @@
+{
+  "name": "VIT Vellore Simulator",
+  "short_name": "VIT Sim",
+  "description": "Walk, ride and explore a 1:1 3D VIT Vellore campus, built from open map and satellite data. Unofficial fan project.",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
+  "orientation": "any",
+  "background_color": "#16120e",
+  "theme_color": "#16120e",
+  "categories": ["games", "education"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

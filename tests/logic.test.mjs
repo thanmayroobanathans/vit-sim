@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sample, sunVector, lightVector, parseTime, PRESETS as TIMES } from '../src/tod.js';
 import { buildPlaces, slug } from '../src/places.js';
-import { bootPreset, pixelRatio, autoScale, lodTier, shadowFrame } from '../src/quality.js';
+import { bootPreset, pixelRatio, autoScale, lodTier, shadowFrame, gpuClass } from '../src/quality.js';
 import { stick, STICK_R } from '../src/touch.js';
 
 test('time of day: sun high at noon, low at golden hour, set by dusk; night is night', () => {
@@ -76,6 +76,18 @@ test('quality: boot preset, pixel caps, Auto steering', () => {
   assert.equal(bootPreset('auto', true), 'low');
   assert.equal(bootPreset('auto', false), 'high');
   assert.equal(bootPreset('high', true), 'high');
+  assert.equal(bootPreset('ultra', true), 'ultra');                               // Settings can always pick any preset
+  assert.equal(bootPreset('auto', false, 'desktop'), 'ultra');
+  assert.equal(bootPreset('auto', true, 'mobile'), 'high');
+  assert.equal(bootPreset('nonsense', false), 'high');
+  assert.equal(gpuClass('ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0, D3D11)'), 'desktop');
+  assert.equal(gpuClass('ANGLE (AMD, AMD Radeon RX 6700 XT Direct3D11 vs_5_0 ps_5_0, D3D11)'), 'desktop');
+  assert.equal(gpuClass('ANGLE (AMD, AMD Radeon(TM) Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)'), '');  // integrated
+  assert.equal(gpuClass('ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11 vs_5_0 ps_5_0, D3D11)'), '');
+  assert.equal(gpuClass('Apple M2'), 'desktop');
+  assert.equal(gpuClass('Adreno (TM) 740'), 'mobile');
+  assert.equal(gpuClass('Mali-G57 MC2'), '');
+  assert.equal(gpuClass(''), '');
   assert.ok(Math.abs(pixelRatio(400, 800, 3, 'low') - 1.25) < 1e-9);            // dpr cap
   assert.ok(pixelRatio(2560, 1440, 2, 'high') ** 2 * 2560 * 1440 <= 3.7e6 + 1); // pixel cap
   assert.equal(autoScale(1, 40, 1000 / 30), 0.9);

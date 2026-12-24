@@ -1,0 +1,23 @@
+{
+  "name": "vit-vellore-simulator",
+  "productName": "VIT Vellore Simulator",
+  "version": "0.7.0",
+  "description": "A walkable 3D VIT Vellore campus. Unofficial fan project.",
+  "author": "VIT Vellore Simulator contributors",
+  "license": "MIT",
+  "private": true,
+  "main": "main.cjs",
+  "devDependencies": {
+    "electron": "33.2.1",
+    "electron-builder": "25.1.8"
+  },
+  "build": {
+    "appId": "com.vitsim.app",
+    "files": ["main.cjs", "icon.png", "www/**/*"],
+    "directories": { "output": "dist" },
+    "win": { "target": [{ "target": "nsis", "arch": ["x64"] }, { "target": "portable", "arch": ["x64"] }], "icon": "icon.png" },
+    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true, "artifactName": "VIT-Vellore-Simulator-Setup-${version}.${ext}" },
+    "portable": { "artifactName": "VIT-Vellore-Simulator-${version}-portable.${ext}" },
+    "publish": null
+  }
+}

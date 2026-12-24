@@ -3,7 +3,8 @@
 // URL parameters (all optional):
 //   ?at=<place>     spawn at a named place (slug or prefix: ?at=sjt, ?at=mh-k) or at local metres (?at=120,-40)
 //   ?time=<t>       noon | golden | dusk | night | an hour (7.5); holds that time instead of the cycle
-//   ?q=<preset>     auto | low | high (this visit only; Settings remembers a choice)
+//   ?q=<preset>     auto | low | high | ultra (this visit only; Settings remembers a choice)
+//   ?look=<look>    real | painted (this visit only)
 //   ?play           skip the title screen
 //   ?debug          window.toolkit handles: snap, step, bench, go, look, freeCam, info
 //   ?data=<name>    another baked data file (default: vit)
@@ -25,10 +26,11 @@ import { buildWater } from './water.js';
 import { buildRail } from './rail.js';
 import { createInteriors } from './interiors.js';
 import { inside } from './geom.js';
-import { applyTime } from './look.js';
+import { applyTime, U } from './look.js';
 import { PRESETS as TIMES, parseTime } from './tod.js';
 import { buildPlaces } from './places.js';
-import { PRESETS, bootPreset, pixelRatio, autoScale } from './quality.js';
+import { PRESETS, bootPreset, pixelRatio, autoScale, gpuClass } from './quality.js';
+import { loadDetail } from './textures.js';
 import { installTouch } from './touch.js';
 import { createMaps } from './map.js';
 import { BLOCKS, makeRoute, createRun, routeKey, fmt } from './dash.js';
@@ -54,13 +56,34 @@ async function getJSON(url, required = true, progress = null) { // streamed, so 
   return JSON.parse(await new Blob(parts).text());
 }
 
+// The GPU's unmasked name, from a throwaway context (Auto picks Ultra for a discrete card). '' when hidden.
+function probeGPU() {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2'), ext = gl && gl.getExtension('WEBGL_debug_renderer_info');
+    const s = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : '';
+    gl?.getExtension('WEBGL_lose_context')?.loseContext();
+    return String(s || '');
+  } catch { return ''; }
+}
+
+// Offline play and the installed app: register the service worker on the real site only (not the local dev
+// server, where it would serve stale files, and not in the Android/Windows apps, which already ship every file).
+function registerSW() {
+  const local = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) || location.protocol === 'app:' || window.Capacitor;
+  if (!local && 'serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+}
+registerSW();
+
 async function main() {
   const canvas = $('view');
   if (!canvas.getContext('webgl2')) fail('This needs WebGL 2. Try a recent Chrome, Firefox or Safari.');
   const qs = new URLSearchParams(location.search), name = qs.get('data') || 'vit';
   const touch = matchMedia('(pointer: coarse)').matches;
   const qualityChoice = qs.get('q') || store.get('quality') || 'auto';
-  const preset = bootPreset(qualityChoice, touch), P = PRESETS[preset];
+  const gpuName = probeGPU(), gpu = gpuClass(gpuName);
+  const preset = bootPreset(qualityChoice, touch, gpu), P = PRESETS[preset];
+  let lookChoice = ({ real: 'real', painted: 'painted' })[qs.get('look')] || store.get('look') || 'real';
+  U.uRealism.value = lookChoice === 'real' ? 1 : 0;
 
   bar(0.02, 'Loading the campus map');
   const [data, names, style] = await Promise.all([
@@ -99,7 +122,8 @@ async function main() {
   const rail = buildRail(ctx);
   const extras = [buildGrass(ctx), buildProps(ctx), buildWater(ctx), rail]; // look-pass modules, one owner each
   for (const e of extras) scene.add(e.group);
-  const shadows = createShadows(renderer, scene, P.shadowMap, { hide: [sky.mesh] });
+  const shadows = createShadows(renderer, scene, P.shadowMap, { hide: [sky.mesh], size: P.shadowSize || 180 });
+  const detail = loadDetail(renderer, preset);
   const post = createPost(renderer, scene, camera, preset);
 
   const interiors = createInteriors({ buildings, heightAt, data });
@@ -181,7 +205,7 @@ async function main() {
   // ---- settings and title screens
   function syncSettings() {
     for (const seg of document.querySelectorAll('.seg')) {
-      const k = seg.dataset.setting, cur = k === 'quality' ? qualityChoice : k === 'sound' ? soundChoice : timeChoice;
+      const k = seg.dataset.setting, cur = k === 'quality' ? qualityChoice : k === 'sound' ? soundChoice : k === 'look' ? lookChoice : timeChoice;
       for (const b of seg.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.v === cur));
     }
   }
@@ -189,6 +213,7 @@ async function main() {
     const k = b.parentElement.dataset.setting;
     if (k === 'time') setTime(b.dataset.v);
     else if (k === 'sound') { soundChoice = b.dataset.v; store.set('sound', soundChoice); setMuted(soundChoice === 'off'); syncSettings(); }
+    else if (k === 'look') { lookChoice = b.dataset.v; store.set('look', lookChoice); U.uRealism.value = lookChoice === 'real' ? 1 : 0; syncSettings(); }
     else if (b.dataset.v !== qualityChoice) { store.set('quality', b.dataset.v); qs.delete('q'); location.search = qs.toString(); }
   }));
   syncSettings();
@@ -343,7 +368,7 @@ async function main() {
     }
     post.render(dt);
   };
-  const info = { name, preset, post: post.stats, shadows: shadows.stats, grass: extras[0].stats, props: extras[1].stats, water: extras[2].stats, rail: rail.stats, interiors: interiors.stats, buildings: buildings.stats, landmarks: landmarks.stats, trees: trees.stats, places: places.list.length };
+  const info = { name, preset, gpu: gpuName, look: () => lookChoice, detail: detail.stats, post: post.stats, shadows: shadows.stats, grass: extras[0].stats, props: extras[1].stats, water: extras[2].stats, rail: rail.stats, interiors: interiors.stats, buildings: buildings.stats, landmarks: landmarks.stats, trees: trees.stats, places: places.list.length };
   if (qs.has('debug')) {
     installDebug({ renderer, frame, player, heightAt, info });
     Object.assign(window.toolkit, { dash, startDash, stopDash, rail, interiors }); // Class Dash and the railway, for bot playtests

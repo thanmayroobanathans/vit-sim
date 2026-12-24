@@ -1,5 +1,6 @@
-# Deploys main to GitHub Pages. Until the build phase adds a bundler, it ships the static game files only
-# (index.html, src/, data/, vendor/ when present). Never ships tools/, labs/, .claude/ or graphify-out/.
+# Deploys main to GitHub Pages: tools/build_site.mjs makes one minified game bundle and copies only the files the
+# game loads (index.html, the map data, textures, icons, manifest, service worker). Never ships tools/, labs/,
+# .claude/, data/raw or graphify-out/.
 name: Deploy to GitHub Pages
 
 on:
@@ -25,12 +26,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
-      - name: Assemble site
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - name: Build site
         run: |
-          mkdir _site
-          cp -r index.html src data _site/
-          if [ -d vendor ]; then cp -r vendor _site/; fi
-          touch _site/.nojekyll
+          npm i --no-save esbuild@0.24.2
+          node tools/build_site.mjs _site "${GITHUB_SHA}"
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
