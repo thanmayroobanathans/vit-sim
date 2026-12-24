@@ -356,7 +356,7 @@ def bake(osm, proj, bbox, name, grid, heights_fn=elevation_grid):
 
 
 PLACE_KEYS = ('building', 'amenity', 'leisure', 'shop', 'tourism', 'historic', 'man_made', 'office', 'sport',
-              'barrier', 'entrance', 'highway', 'landuse', 'natural', 'place', 'healthcare', 'craft', 'railway')
+              'barrier', 'entrance', 'highway', 'landuse', 'natural', 'place', 'healthcare', 'craft', 'railway', 'public_transport')
 
 def named_places(osm, nodes, ways, inside):
     """Every feature with a name or ref tag inside the bbox: id, name, ref, kind (key=value) and centre (x, z).
@@ -438,7 +438,7 @@ def main():
     ap.add_argument('--bbox', help='south,west,north,east in degrees')
     ap.add_argument('--center', help='lat,lon (with --radius)')
     ap.add_argument('--radius', type=float, default=600, help='metres around --center (default 600)')
-    ap.add_argument('--grid', type=int, default=48, help='elevation samples per side (30-64, default 48)')
+    ap.add_argument("--grid", type=int, default=48, help="elevation samples per side (30-128, default 48)")
     ap.add_argument('--flat', action='store_true', help='skip elevation, flat ground')
     ap.add_argument('--demo', action='store_true', help='write the synthetic data/sample.json (no network)')
     ap.add_argument('--source', choices=('overpass', 'osmapi'), default='overpass', help='where step 1 gets OSM data')
@@ -465,7 +465,7 @@ def main():
             osm = (osmapi if a.source == 'osmapi' else overpass)(s, w, n, e)
             os.makedirs(os.path.dirname(raw), exist_ok=True)
             with open(raw, 'w') as f: json.dump(osm, f, separators=(',', ':'))
-        grid = max(8, min(a.grid, 64))
+        grid = max(8, min(a.grid, 128))
         heights, dem_credit = dem_grid(a.dem) if a.dem else (elevation_grid, None)
         data = bake(osm, proj, [round(v, 6) for v in (s, w, n, e)], a.name, grid,
                     (lambda *args: None) if a.flat else heights)

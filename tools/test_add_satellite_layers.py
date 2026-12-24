@@ -58,5 +58,21 @@ class Rails(unittest.TestCase):
         self.assertEqual(r[0]['k'], 'rail'); self.assertEqual(r[0]['main'], 1); self.assertAlmostEqual(r[0]['w'], 6.0)
 
 
+class Canopy(unittest.TestCase):
+    def test_tree_tops_one_per_crown(self):
+        import numpy as np
+        chm = np.zeros((60, 60), np.uint8)
+        yy, xx = np.mgrid[:60, :60]
+        for cy, cx, h in ((15, 15, 12), (15, 22, 10), (45, 45, 8)):   # two crowns 7 m apart, one far away
+            chm = np.maximum(chm, np.clip(h - 0.6 * np.hypot(yy - cy, xx - cx), 0, None).astype(np.uint8))
+        chm[5, 50] = 2                                                  # a 2 m bush: too low
+        tops = sl.tree_tops(chm, 1.0)
+        self.assertEqual(len(tops), 3)
+        self.assertEqual(tops[0][:2], (15, 15), 'tallest first, at its peak')
+        self.assertTrue(all(t[2] >= 3 for t in tops))
+        close = sl.tree_tops(chm, 1.0, min_gap=8)
+        self.assertEqual(len(close), 2, 'crowns closer than the gap merge into the taller one')
+
+
 if __name__ == '__main__':
     unittest.main()

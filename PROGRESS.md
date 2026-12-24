@@ -3,6 +3,17 @@
 Source of truth between sessions (this VM's files don't persist). A fresh session continues from:
 "Continue the VIT simulator from PROGRESS.md". Read `DESIGN.md` first, then this file top to bottom.
 
+## Status (2026-12-24, v0.5)
+
+- **v0.5 shipped**: the world now runs west to Katpadi Junction (bbox 12.9650,79.1300,12.9788,79.1704; origin moved
+  to lon 79.1502, so local x of everything older is about +979 m from before: use place slugs, not x,z, in links),
+  4,638 buildings, trains on through routes across the junction, trees from a satellite canopy-height map.
+- Re-bake, in order (network: OSM API, AWS S3, Azure blob):
+  `python3 tools/dem_crop.py <GLO-30 N12 E079 tile> --bbox 12.9650,79.1300,12.9788,79.1704 --out data/dem/vit-glo30.json`
+  `python3 tools/fetch_campus.py --name vit --source osmapi --bbox 12.9650,79.1300,12.9788,79.1704 --dem data/dem/vit-glo30.json --grid 112`
+  `python3 tools/add_satellite_layers.py --name vit --ms <MS footprints quadkey 123312202 .csv.gz> --chm 123312202`
+  `python3 tools/bake_props.py --name vit`
+
 ## Status (2026-12-24, later)
 
 - **v0.4 shipped**: the user wants it like Stanford Simulator, free roaming with no game rules, and the real campus as
@@ -287,6 +298,25 @@ console errors, WebGL error 0, 8 landmark draw calls, 59k landmark triangles.
 Phone spots: `?play&at=tt&time=golden`, `?play&at=main-gate-fountain&time=noon`, `?play&at=tt&time=night`.
 
 **Next**: the look pass (sun shadows, film post, branching trees, grass tufts, camera rig), then bike + Class Dash.
+
+### v0.5: west to Katpadi Junction, satellite trees, trains through the junction (2026-12-24)
+
+- World extended west 2 km to Katpadi Junction (KPD): DEM re-cropped (58 x 154 GLO-30 cells), terrain grid 112
+  (cap raised from 64 to 128), `public_transport` added to place keys so the station is a named place
+  (`?at=katpadi-junction`). OSM 322 buildings + 4,316 Microsoft footprints (mostly Katpadi town) = 4,638;
+  115 building chunks, 120k triangles.
+- Rail: 28 OSM tracks (main lines, station loops, yard). `rail_routes()` stitches main-line ways across the
+  switches (least turn, mains first, sidings/yards excluded, clipped 600 m past the world) into 3 through routes:
+  both main-line directions east-west through the station, and the line coming in from the north. Trains run on
+  the routes. Static track sweeps every 8 m; sleepers only within 220 m of the camera (refilled every 40 m);
+  OHE masts along the routes (a double track shares one row). Rail 80k triangles (was 514k before these cuts).
+- Trees: `--chm` reads Meta/WRI's 1 m canopy height map (CC BY 4.0, tile 123312202, a window over HTTP with
+  rasterio) and finds tree tops (smoothed local maxima >= 2 m, thinned to max(3 m, 0.3 h) apart): 4,038 tops,
+  stored as data.canopy [x, z, h]. trees.js plants one per top scaled to its height (at least 70 % of the model:
+  the map reads young trees low; median 5 m), skips roofs and roads; mapped woods still get their clustered
+  scatter (the map shows only ~10 % canopy over 2 m, while OSM has woods); parks no longer get made-up trees.
+  6,943 trees, 173k tree triangles at the spawn view.
+- Checks: node tests, tools unittests, `tools/check.mjs` (see below), visual: station with a train, campus aerials.
 
 ### v0.4: satellite buildings, the railway and trains; Class Dash off the menus (2026-12-24)
 

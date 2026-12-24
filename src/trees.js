@@ -17,9 +17,10 @@
 // one InstancedMesh per species per 250 m cell (frustum-culled, refilled only where a cell straddles the mid edge).
 // All tiers are opaque geometry, so they cast into the sun depth map as they are.
 //
-// Placement: palms in rows along some roads; OSM natural=tree points (species by setting: by a road, by a building,
-// open); woods and parks filled with clustered scatter (groves and clearings) where neighbours share a species and
-// crowns keep their spacing. Nothing lands on paths, roads, water, pitches, paving or inside buildings. Beside paths
+// Placement: where the data has data.canopy (tree tops found in a 1 m satellite canopy-height map by
+// tools/add_satellite_layers.py), a tree stands at each top, scaled to its measured height, and nothing is made up;
+// mapped woods still get clustered scatter around them (groves and clearings), parks only without the map. Then palms in rows along some roads and
+// OSM natural=tree points (species by setting: by a road, by a building, open), keeping crowns apart. Nothing lands on paths, roads, water, pitches, paving or inside buildings. Beside paths
 // the canopy is lifted above head height.
 import * as THREE from 'three';
 import { U, LIGHT, FOG } from './look.js';
@@ -295,12 +296,21 @@ export function buildTrees(data, heightAt, buildings, ground, far = 1600) { // f
 
   // planting: crowns keep their spacing; neighbours in a 45 m patch mostly share a species (groves)
   const taken = new Grid(16), trees = [];
-  const plant = (x, z, k, force = false) => {
+  const plant = (x, z, k, force = false, h = 0) => { // h: measured height (m), from the canopy map
     const sc = 0.8 + r() * 0.4, s = SPACING[k] * sc;
     if (!force && taken.at(x, z).some(t => (t.x - x) ** 2 + (t.z - z) ** 2 < (t.s + s) ** 2)) return;
-    trees.push({ x, z, k, sc }); taken.add({ x, z, s }, x - s - 5.5, z - s - 5.5, x + s + 5.5, z + s + 5.5);
+    trees.push({ x, z, k, sc, h }); taken.add({ x, z, s }, x - s - 5.5, z - s - 5.5, x + s + 5.5, z + s + 5.5);
   };
   const roll = (x, z) => r() < 0.7 ? hash(`${Math.floor(x / 45)},${Math.floor(z / 45)}`) : r();
+  const setting = (x, z) => pathDist(x, z, true) < 6 ? 'road' : nearBuilding(x, z, 9) ? 'building' : 'open';
+
+  // the satellite's trees first: every tree top, scaled to its height (tall wide crowns lean to rain trees)
+  const real = data.canopy || [];
+  for (let i = 0; i < real.length; i += 3) {
+    const x = real[i], z = real[i + 1], h = real[i + 2];
+    if (inBuilding(x, z) || pathDist(x, z, false) < 1) continue; // no trunks on roofs, roads or paths
+    plant(x, z, h > 13 && r() < 0.5 ? 1 : pickSpecies(setting(x, z), roll(x, z)), true, h);
+  }
 
   // palms in rows along some roads
   data.paths.forEach((p, i) => {
@@ -314,11 +324,11 @@ export function buildTrees(data, heightAt, buildings, ground, far = 1600) { // f
       }
     }
   });
-  // mapped trees: species by setting
+  // mapped trees: species by setting (where the canopy map has placed trees, only where there is room)
   for (let i = 0; i < data.trees.length; i += 2) {
     const x = data.trees[i], z = data.trees[i + 1];
     if (inBuilding(x, z)) continue;
-    plant(x, z, pickSpecies(pathDist(x, z, true) < 6 ? 'road' : nearBuilding(x, z, 9) ? 'building' : 'open', roll(x, z)), true);
+    plant(x, z, pickSpecies(setting(x, z), roll(x, z)), !real.length);
   }
   // woods and parks: clustered scatter (jittered grid kept where a low-frequency field is high: groves, clearings)
   const ph = [r() * 6.3, r() * 6.3, r() * 6.3];
@@ -332,17 +342,20 @@ export function buildTrees(data, heightAt, buildings, ground, far = 1600) { // f
       plant(px, pz, pickSpecies(setting, roll(px, pz)));
     }
   };
-  for (const a of data.areas) {
+  for (const a of data.areas) { // with the canopy map: only mapped woods (people traced them from imagery too)
     if (a.k === 'wood') scatter(a.rings.map(toPts), 6, -0.35, 'wood');
-    else if (a.k === 'park' || (a.k === 'grass' && data.trees.length === 0)) scatter(a.rings.map(toPts), 12, 0.25, 'park');
+    else if (!real.length && (a.k === 'park' || (a.k === 'grass' && data.trees.length === 0))) scatter(a.rings.map(toPts), 12, 0.25, 'park');
   }
 
+  const protos = prototypes();
+  const tall = protos.map(p => { p[0].computeBoundingBox(); return p[0].boundingBox.max.y; }); // each species' model height
   // per-tree transform and colour, packed
   const N = trees.length, mats = new Float32Array(N * 16), cols = new Float32Array(N * 3), pos = new Float32Array(N * 3);
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), col = new THREE.Color(), hsl = {}, leaf = LEAF.map(h => new THREE.Color(h));
   trees.forEach((t, i) => {
     const lift = t.k < 3 && pathDist(t.x, t.z, false) < 4.5; // beside a path: canopy above head height
-    const s = lift ? Math.max(t.sc, 1) : t.sc, sy = s * (0.92 + r() * 0.18) * (lift ? 1.15 : 1), y = heightAt(t.x, t.z) - 0.1;
+    const sc = t.h ? Math.min(1.9, Math.max(0.7, t.h / tall[t.k])) : t.sc; // the canopy map reads young trees low: at least 70 % size
+    const s = lift ? Math.max(sc, 1) : sc, sy = s * (0.92 + r() * 0.18) * (lift ? 1.15 : 1), y = heightAt(t.x, t.z) - 0.1;
     q.setFromAxisAngle(UP, r() * Math.PI * 2);
     m4.compose(new THREE.Vector3(t.x, y, t.z), q, new THREE.Vector3(s, sy, s)).toArray(mats, i * 16);
     pos.set([t.x, y, t.z], i * 3); // the instance origin: the shader measures the same distance
@@ -362,7 +375,7 @@ export function buildTrees(data, heightAt, buildings, ground, far = 1600) { // f
     c.lists[t.k].push(i); c.box.expandByPoint(new THREE.Vector3(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]));
   });
   const cells = [...cellMap.values()];
-  const protos = prototypes(), materials = ranges.map(treeMaterial), group = new THREE.Group();
+  const materials = ranges.map(treeMaterial), group = new THREE.Group();
   group.name = 'trees';
   const counts = SPECIES.map((_, k) => trees.filter(t => t.k === k).length);
   const make = (k, tier, n) => {

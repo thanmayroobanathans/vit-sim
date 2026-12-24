@@ -3,8 +3,8 @@
 //
 // Static, one mesh: ballast bed with sloped sides, two steel rails per track, the contact wire, and (instanced)
 // concrete sleepers and overhead-line masts. The train: an electric locomotive and 16 blue coaches (InstancedMesh),
-// moved along the track every frame from a timetable that is a pure function of time (track.js), so it never
-// drifts. Windows are painted exactly palette.glass, so they light up at night like the buildings. A train pushes
+// moved along a through route (data.railRoutes: tracks stitched across the Katpadi Junction switches by the bake)
+// every frame from a timetable that is a pure function of time (track.js), so it never drifts. Windows are painted exactly palette.glass, so they light up at night like the buildings. A train pushes
 // the player out of its way; trains are announced by a horn and a rumble that fades with distance (sfx.js).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -22,10 +22,10 @@ const flat = g => { g = g.index ? g.toNonIndexed() : g; g.deleteAttribute('uv');
 const box = (w, h, d, x, y, z, hex) => paint(flat(new THREE.BoxGeometry(w, h, d).translate(x, y, z)), hex);
 
 // a strip along the track: cross-section points (offset from centre, height above rail bed) -> quads between samples
-function sweep(track, section, hex, topHex = null, [i0, i1] = [0, track.samples.length - 1]) {
+function sweep(track, section, hex, topHex = null, [i0, i1] = [0, track.samples.length - 1], stride = 4) {
   const P = track.samples, pos = [], col = [], c = new THREE.Color(hex), ct = new THREE.Color(topHex || hex);
-  for (let i = i0; i < i1; i++) {
-    const a = P[i], b = P[i + 1], dx = b.x - a.x, dz = b.z - a.z, L = Math.hypot(dx, dz) || 1, nx = -dz / L, nz = dx / L;
+  for (let i = i0; i < i1; i += stride) { // every 4th 2 m sample: 8 m segments are smooth enough and 4x lighter
+    const a = P[i], b = P[Math.min(i + stride, i1)], dx = b.x - a.x, dz = b.z - a.z, L = Math.hypot(dx, dz) || 1, nx = -dz / L, nz = dx / L;
     for (let k = 0; k < section.length - 1; k++) {
       const [o0, h0] = section[k], [o1, h1] = section[k + 1];
       const v = (p, o, h) => [p.x + nx * o, p.y + h, p.z + nz * o];
@@ -93,25 +93,23 @@ export function buildRail({ data, heightAt, preset }) {
   const fixed = new THREE.Mesh(mergeGeometries(parts), mat);
   group.add(fixed);
 
-  const every = preset === 'low' ? 1.3 : 0.9, sleepers = [];
-  for (const t of tracks) { const [a, b] = span(t); for (let s = a * 2; s < b * 2; s += every) sleepers.push(t.at(s)); } // samples are 2 m apart
-  const sl = new THREE.InstancedMesh(box(2.75, 0.16, 0.26, 0, 0.34, 0, SLEEPER), mat, sleepers.length);
+  // sleepers: only within SLEEPER_R of the camera (beyond that the ballast reads the same), refilled as it moves
+  const every = preset === 'low' ? 1.3 : 0.9, SLEEPER_R = 220, sx = [], sz = [], sy = [], syaw = [];
+  for (const t of tracks) { const [a, b] = span(t); for (let s = a * 2; s < b * 2; s += every) { const p = t.at(s); sx.push(p.x); sy.push(p.y); sz.push(p.z); syaw.push(Math.atan2(-p.dx, -p.dz)); } } // samples are 2 m apart
+  const CAP = 7000, sl = new THREE.InstancedMesh(box(2.75, 0.16, 0.26, 0, 0.34, 0, SLEEPER), mat, CAP);
+  sl.instanceMatrix.setUsage(THREE.DynamicDrawUsage); sl.count = 0; sl.frustumCulled = false;
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), one = new THREE.Vector3(1, 1, 1), v = new THREE.Vector3();
-  sleepers.forEach((p, i) => sl.setMatrixAt(i, m4.compose(v.set(p.x, p.y, p.z), q.setFromEuler(e.set(0, Math.atan2(-p.dx, -p.dz), 0)), one)));
+  let slAt = [Infinity, Infinity];
+  function fillSleepers(cx, cz) {
+    if (Math.hypot(cx - slAt[0], cz - slAt[1]) < 40) return;
+    slAt = [cx, cz]; let n = 0;
+    for (let i = 0; i < sx.length && n < CAP; i++) {
+      if (Math.abs(sx[i] - cx) > SLEEPER_R || Math.abs(sz[i] - cz) > SLEEPER_R) continue;
+      sl.setMatrixAt(n++, m4.compose(v.set(sx[i], sy[i], sz[i]), q.setFromEuler(e.set(0, syaw[i], 0)), one));
+    }
+    sl.count = n; sl.instanceMatrix.needsUpdate = true;
+  }
   group.add(sl);
-
-  // masts every 60 m on the outer side of the first track, a cantilever reaching over both
-  const mastGeo = mergeGeometries([box(0.3, 8, 0.3, 0, 4, 0, MAST), box(6.5, 0.18, 0.18, 2.9, 7.2, 0, MAST), box(0.1, 1.5, 0.1, 2.2, 6.5, 0, MAST), box(0.1, 1.5, 0.1, 5.8, 6.5, 0, MAST)]);
-  const masts = [], t0 = tracks[0], other = tracks[1];
-  let side = 1;
-  if (other) { const a = t0.at(t0.len / 2), b = other.at(other.len / 2); side = ((b.x - a.x) * -a.dz + (b.z - a.z) * a.dx) > 0 ? -1 : 1; } // away from the other track
-  { const [a, b] = span(t0); for (let s = a * 2 + 10; s < b * 2; s += 60) masts.push(t0.at(s)); }
-  const ma = new THREE.InstancedMesh(mastGeo, mat, masts.length);
-  masts.forEach((p, i) => {
-    const nx = -p.dz * side, nz = p.dx * side; // mast stands 3.4 m out from the track centre, arm reaching back over it
-    ma.setMatrixAt(i, m4.compose(v.set(p.x + nx * 3.4, heightAt(p.x + nx * 3.4, p.z + nz * 3.4) - 0.2, p.z + nz * 3.4), q.setFromEuler(e.set(0, Math.atan2(nz, -nx), 0)), one));
-  });
-  group.add(ma);
 
   // ---- the train
   const loco = new THREE.Mesh(railCar(LOCO, true), mat);
@@ -119,7 +117,28 @@ export function buildRail({ data, heightAt, preset }) {
   loco.frustumCulled = coaches.frustumCulled = false;
   loco.rotation.order = 'YXZ';
   group.add(loco, coaches);
-  const lens = tracks.map(t => t.len);
+  // trains run on through routes (stitched across junctions by the bake), else on the single tracks
+  const routes = (data.railRoutes || []).length ? data.railRoutes.map(r => makeTrack(r, heightAt)) : tracks;
+  const lens = routes.map(t => t.len);
+
+  // masts every 60 m beside the through routes (the electrified main lines), a cantilever reaching over the track;
+  // on the side away from the nearest parallel route, so a double track shares one row
+  const mastGeo = mergeGeometries([box(0.3, 8, 0.3, 0, 4, 0, MAST), box(6.5, 0.18, 0.18, 2.9, 7.2, 0, MAST), box(0.1, 1.5, 0.1, 2.2, 6.5, 0, MAST), box(0.1, 1.5, 0.1, 5.8, 6.5, 0, MAST)]);
+  const masts = [];
+  routes.forEach((t, k) => {
+    const [a, b] = span(t), mid = t.at((a + b)); // samples are 2 m apart: the middle of the in-world stretch
+    let side = 1, best = 30;
+    routes.forEach((o, j) => { if (j === k) return; for (let s = 0; s < o.len; s += 10) { const p = o.at(s), d = Math.hypot(p.x - mid.x, p.z - mid.z); if (d < best) { best = d; side = ((p.x - mid.x) * -mid.dz + (p.z - mid.z) * mid.dx) > 0 ? -1 : 1; } } });
+    if (best < 8 && k > routes.findIndex((o, j) => j !== k && Math.hypot(o.at(0).x - t.at(0).x, o.at(0).z - t.at(0).z) < 30)) return; // its twin carries the masts
+    for (let s = a * 2 + 10; s < b * 2; s += 60) masts.push({ p: t.at(s), side });
+  });
+  const ma = new THREE.InstancedMesh(mastGeo, mat, Math.max(1, masts.length));
+  ma.count = masts.length;
+  masts.forEach(({ p, side }, i) => {
+    const nx = -p.dz * side, nz = p.dx * side; // mast stands 3.4 m out from the track centre, arm reaching back over it
+    ma.setMatrixAt(i, m4.compose(v.set(p.x + nx * 3.4, heightAt(p.x + nx * 3.4, p.z + nz * 3.4) - 0.2, p.z + nz * 3.4), q.setFromEuler(e.set(0, Math.atan2(nz, -nx), 0)), one));
+  });
+  group.add(ma);
   const gap = k => (k === 0 ? 6 : 25 + ((k * 7919) % 41)); // the first train comes soon after you arrive
   const sound = trainSound();
   let time = 0, cars = [], heard = -1;
@@ -130,10 +149,11 @@ export function buildRail({ data, heightAt, preset }) {
   }
   function update(camera, dt) {
     time += dt;
+    fillSleepers(camera.position.x, camera.position.z);
     const run = schedule(time, lens, { trainLen: TRAIN_LEN, speed: SPEED, gap });
     cars = [];
     if (!run) { loco.visible = false; coaches.visible = false; sound.update(Infinity, 0); return; }
-    const t = tracks[run.track], d = run.dir;
+    const t = routes[run.track], d = run.dir;
     let s = run.head - d * LOCO.len / 2;
     const lp = carPose(t, s, LOCO.len, d); place(loco, lp); cars.push({ ...lp, half: LOCO.len / 2 });
     s -= d * (LOCO.len / 2 + GAP + COACH.len / 2);
@@ -159,6 +179,6 @@ export function buildRail({ data, heightAt, preset }) {
 
   const tri = g => (g.index ? g.index.count : g.attributes.position.count) / 3;
   stats.trains = 1; stats.drawCalls = 5;
-  stats.triangles = Math.round(tri(fixed.geometry) + tri(sl.geometry) * sleepers.length + tri(mastGeo) * masts.length + tri(loco.geometry) + tri(coaches.geometry) * COACHES);
+  stats.triangles = Math.round(tri(fixed.geometry) + tri(sl.geometry) * 700 + tri(mastGeo) * masts.length + tri(loco.geometry) + tri(coaches.geometry) * COACHES);
   return { group, stats, update, collide, tracks, seek: t => { time = t; } }; // seek: debug, jump the timetable
 }
