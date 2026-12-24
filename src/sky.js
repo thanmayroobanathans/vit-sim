@@ -23,9 +23,10 @@ export const SKY_U = {
 // The sky gradient in a direction, shared with the water's reflection. Needs LIGHT and FOG before it.
 export const SKYGRAD = /* glsl */`
 uniform vec3 uSkyTop, uSkyMid;
+vec3 noPurple(vec3 c) { return vec3(min(c.r, c.g * 1.05), c.g, c.b); } // twilight keys turn muted blue, never violet
 vec3 skyGrad(vec3 d) {
   float h = clamp(d.y, -0.2, 1.0);
-  return mix(mix(horizonColor(d), uSkyMid, smoothstep(0.0, 0.18, h)), uSkyTop, smoothstep(0.18, 0.85, h));
+  return mix(mix(horizonColor(d), noPurple(uSkyMid), smoothstep(0.0, 0.18, h)), noPurple(uSkyTop), smoothstep(0.18, 0.85, h));
 }`;
 
 // Tileable value-noise fbm, size x size, min-max normalised to 0..1. period: lattice cells across the tile at the
@@ -95,7 +96,7 @@ export function buildSky() {
         vec2 su = d.xz / (1.0 + up) * 7.0;
         float tw = 0.55 + 0.45 * texture2D(uSkyNoise, su * 0.37 + uSkyTime * 0.03).g;
         float night = uNight * (1.0 - uRain);
-        sky += vec3(0.85, 0.9, 1.0) * textureLod(uSkyNoise, su, 0.0).b * tw * night * smoothstep(0.06, 0.35, d.y);
+        sky += vec3(0.85, 0.9, 1.0) * textureLod(uSkyNoise, su, 0.0).b * tw * smoothstep(0.55, 1.0, night) * smoothstep(0.06, 0.35, d.y);
         float md = dot(d, uMoonDir);
         float mottle = texture2D(uSkyNoise, (d.xz - uMoonDir.xz) * 60.0).r;
         sky = mix(sky, vec3(0.86, 0.89, 0.95) * (0.82 + 0.3 * mottle), smoothstep(0.99972, 0.99982, md) * night);
@@ -111,15 +112,15 @@ export function buildSky() {
         // fair-weather cumulus on a flat cloud deck: big shapes eroded by detail, drifting slowly west-north-west
         vec2 wind = uSkyTime * vec2(-0.0009, -0.0003), uv = d.xz / (up + 0.1) * 0.32 + wind;
         float detail = texture2D(uSkyNoise, uv * 3.7 - wind * 1.5).g;
-        float n = texture2D(uSkyNoise, uv).r - (1.0 - detail) * 0.24;
-        float ns = texture2D(uSkyNoise, uv + normalize(uSunTrue.xz + 1e-5) * 0.03).r - (1.0 - detail) * 0.24;
+        float n = texture2D(uSkyNoise, uv).r - (1.0 - detail) * 0.18;
+        float ns = texture2D(uSkyNoise, uv + normalize(uSunTrue.xz + 1e-5) * 0.03).r - (1.0 - detail) * 0.18;
         float cover = mix(0.44, 0.0, uRain);
         float dens = smoothstep(cover, cover + 0.12, n) * smoothstep(0.015, 0.14, d.y);
         float lit = smoothstep(-0.04, 0.07, n - ns) * (1.0 - 0.35 * smoothstep(cover + 0.12, cover + 0.4, n)); // thinner toward the sun = sunlit
         vec3 litC = mix(vec3(1.0, 0.99, 0.97), uSunColor, 0.45 + 0.45 * warm);
-        vec3 shadeC = mix(mix(uSkyMid, vec3(0.9, 0.94, 1.0), 0.5), mix(uHorizon, uHorizonSun, 0.5) * 0.8, warm); // sky blue lightened; peach at dusk
-        litC = mix(litC, uSkyMid * 1.5 + uSunColor * 0.05, uNight);
-        shadeC = mix(shadeC, uSkyMid * 1.2, uNight);
+        vec3 shadeC = mix(mix(noPurple(uSkyMid), vec3(0.9, 0.94, 1.0), 0.5), mix(uHorizon, uHorizonSun, 0.5) * 0.8, warm); // sky blue lightened; peach at dusk
+        litC = mix(litC, noPurple(uSkyMid) * 1.5 + uSunColor * 0.05, uNight);
+        shadeC = mix(shadeC, noPurple(uSkyMid) * 1.2, uNight);
         vec3 cloud = mix(shadeC, litC, lit);
         cloud += uSunColor * vis * pow(sd, 8.0) * (1.0 - smoothstep(cover, cover + 0.3, n)) * (0.6 + warm); // bright rim near the sun
         cloud = mix(cloud, hor, (1.0 - smoothstep(0.02, 0.3, d.y)) * 0.55);                                  // haze toward the horizon
