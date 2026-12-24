@@ -3,6 +3,12 @@
 Source of truth between sessions (this VM's files don't persist). A fresh session continues from:
 "Continue the VIT simulator from PROGRESS.md". Read `DESIGN.md` first, then this file top to bottom.
 
+## Status (2026-12-24)
+
+- **v0.3 shipped (2026-12-24)**: the look-pass branch merged (species trees, grass, sky, lake mesh), a rideable
+  bicycle, and Class Dash with sounds. See Phase log. Next: the rest of the look pass (camera rig, film grade on
+  Medium), then v0.4 rain and night polish.
+
 ## Status (2026-12-14)
 
 - **v0.1 shipped** (playable whole campus; see Phase log). Pushed to `main`. Live at
@@ -270,6 +276,30 @@ console errors, WebGL error 0, 8 landmark draw calls, 59k landmark triangles.
 Phone spots: `?play&at=tt&time=golden`, `?play&at=main-gate-fountain&time=noon`, `?play&at=tt&time=night`.
 
 **Next**: the look pass (sun shadows, film post, branching trees, grass tufts, camera rig), then bike + Class Dash.
+
+### v0.3: look-pass merge, bicycle, Class Dash (2026-12-24)
+
+- **Look pass merged** from `claude/awesome-shannon-sot20k` after review: species trees (neem, rain tree, gulmohar,
+  ashoka, palm) with 3 LODs, 128k tree triangles instead of 1.43M, 119 tree draw calls instead of 135; grass clumps
+  read apart; twilight sky never turns violet; lake mesh by longest-edge bisection. Tests pass, no console errors.
+- **Bicycle** (`src/bike.js` mesh, `src/ride.js` pure maths, `tests/ride.test.mjs`): B or the touch bike button.
+  Speed builds and fades (cruise 7 m/s, sprint 11.5), steering slows with speed, pulling back brakes, walls bleed
+  speed. Legs pedal by two-bone IK on the crank (by distance), torso leans to the bars, wheels and crank spin.
+  Camera sits a little further back, swings behind the bike when you are not turning it, FOV widens with speed.
+  4 draw calls, about 1.6k triangles, only while riding.
+- **Class Dash** (`src/dash.js` pure logic, `tests/dash.test.mjs`): C, the bell button, or "Class Dash" on the title.
+  Three classes at different academic blocks (SJT, TT, MB, SMV, GDN, MGB, PRP, CDMM), never where you stand, each
+  one of the 2 nearest blocks 120 m+ away. The bell: straight-line distance x 1.3 at 6.2 m/s on foot (7.5 on the
+  bike) + 6 s per class, rounded up to 5 s. 3-2-1-GO, a run panel (time left, next class, arrow, distance), a light
+  column + ground ring over the door, a minimap marker, a 10 s warning, results with splits and a best time per
+  route (on foot and on the bike kept apart, localStorage). Fast travel ends the run. `?play&dash` starts one.
+- **Sound** (`src/sfx.js`): synthesised Web Audio (countdown, class chime, warning, fanfare, the school bell); a
+  Sound on/off setting. No files, nothing to license.
+- **Checks**: 7 node test files pass; `tools/check.mjs` desktop/phone/title/map all OK; bot playtest (desktop and
+  Pixel 7): a full run to "Made it before the bell", the late path to "Late! The bell rang", the warning state.
+  Debug: `toolkit.dash`, `toolkit.startDash()`, `toolkit.player.ride(true)`.
+- Open: the beacon is additive and can wash out against a noon sky; routes and the pace are untested by real
+  players (tune `PACE`/`DETOUR` in dash.js from feedback).
 
 ### v0.2 landmark brief (given to every landmark agent)
 

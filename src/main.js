@@ -7,6 +7,7 @@
 //   ?play           skip the title screen
 //   ?debug          window.toolkit handles: snap, step, bench, go, look, freeCam, info
 //   ?data=<name>    another baked data file (default: vit)
+//   ?dash           start a Class Dash right away (with ?play)
 import * as THREE from 'three';
 import { makeHeightField, buildTerrain } from './terrain.js';
 import { paintGround } from './ground.js';
@@ -28,6 +29,8 @@ import { buildPlaces } from './places.js';
 import { PRESETS, bootPreset, pixelRatio, autoScale } from './quality.js';
 import { installTouch } from './touch.js';
 import { createMaps } from './map.js';
+import { BLOCKS, makeRoute, createRun, routeKey, fmt } from './dash.js';
+import { unlockAudio, setMuted, chime, countdown, warn, bell, fanfare } from './sfx.js';
 
 const $ = id => document.getElementById(id);
 const bar = (p, text) => { $('bar').style.transform = `scaleX(${p})`; if (text) $('status').textContent = text; };
@@ -96,8 +99,9 @@ async function main() {
   const shadows = createShadows(renderer, scene, P.shadowMap, { hide: [sky.mesh] });
   const post = createPost(renderer, scene, camera, preset);
 
-  const intent = { x: 0, y: 0, run: false, lookX: 0, lookY: 0, jump: false };
-  const player = createPlayer({ camera, dom: canvas, heightAt, buildings, intent });
+  const intent = { x: 0, y: 0, run: false, lookX: 0, lookY: 0, jump: false, bike: false };
+  const player = createPlayer({ camera, dom: canvas, heightAt, buildings, intent,
+    onRide: on => document.querySelector('.t-bike')?.setAttribute('aria-pressed', String(on)) });
   scene.add(player.rig);
   const places = buildPlaces(data, names?.names || {});
 
@@ -113,8 +117,9 @@ async function main() {
 
   // ---- HUD: banners when entering a named place, the label under the minimap
   let bannerTimer = 0, current = null, placeAt = 0;
+  const dash = { run: null, wait: 0, doors: null, bike: false };
   function banner(p) {
-    if (!p) return;
+    if (!p || dash.run) return; // during a Class Dash the run panel says where to go
     $('banner').querySelector('.b-kind').textContent = p.tier === 1 ? 'Landmark' : p.kind;
     $('banner').querySelector('.b-name').textContent = p.name;
     $('banner').classList.add('on'); clearTimeout(bannerTimer);
@@ -136,6 +141,7 @@ async function main() {
     return yaw;
   }
   function travel(x, z, p = null) {
+    if (dash.run) stopDash(); // fast travel would skip the run: it ends the Class Dash
     const building = p?.rings && solid(p.x, p.z) || enclosed(x, z);
     let [fx, fz] = freeSpot(x, z, building);
     if (building) { // step back (up to 18 m) so the whole front is in view, stopping short of anything behind us
@@ -163,16 +169,21 @@ async function main() {
   let timeChoice = fixed !== null ? 'fixed' : store.get('time') || 'cycle', hour = fixed ?? (timeChoice in TIMES ? TIMES[timeChoice] : 9.5);
   const setTime = v => { timeChoice = v; store.set('time', v); if (v in TIMES) hour = TIMES[v]; syncSettings(); };
 
+  let soundChoice = store.get('sound') || 'on';
+  setMuted(soundChoice === 'off');
+  addEventListener('pointerdown', unlockAudio, { once: true }); addEventListener('keydown', unlockAudio, { once: true });
+
   // ---- settings and title screens
   function syncSettings() {
     for (const seg of document.querySelectorAll('.seg')) {
-      const cur = seg.dataset.setting === 'quality' ? qualityChoice : timeChoice;
+      const k = seg.dataset.setting, cur = k === 'quality' ? qualityChoice : k === 'sound' ? soundChoice : timeChoice;
       for (const b of seg.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.v === cur));
     }
   }
   document.querySelectorAll('.seg button').forEach(b => b.addEventListener('click', () => {
     const k = b.parentElement.dataset.setting;
     if (k === 'time') setTime(b.dataset.v);
+    else if (k === 'sound') { soundChoice = b.dataset.v; store.set('sound', soundChoice); setMuted(soundChoice === 'off'); syncSettings(); }
     else if (b.dataset.v !== qualityChoice) { store.set('quality', b.dataset.v); qs.delete('q'); location.search = qs.toString(); }
   }));
   syncSettings();
@@ -180,6 +191,7 @@ async function main() {
   const screen = id => { for (const s of ['title', 'settings', 'credits']) $(s).hidden = s !== id; };
   const play = () => { playing = true; screen(null); $('hud').hidden = false; canvas.focus(); updatePlace(performance.now(), true); };
   $('btn-play').addEventListener('click', play);
+  $('btn-title-dash').addEventListener('click', () => { play(); startDash(); });
   $('btn-title-settings').addEventListener('click', () => { settingsFrom = 'title'; screen('settings'); });
   $('btn-settings').addEventListener('click', () => { settingsFrom = null; screen('settings'); });
   $('settings-back').addEventListener('click', () => screen(settingsFrom));
@@ -188,8 +200,102 @@ async function main() {
   addEventListener('keydown', e => {
     if (e.target.closest?.('input')) return;
     if (e.code === 'KeyM' && playing) maps.toggle();
-    if (e.code === 'Escape') { if (maps.isOpen()) maps.show(false); else if (!$('settings').hidden) $('settings-back').click(); }
+    if (e.code === 'KeyC' && playing && !e.repeat) { if (dash.run) stopDash(); else startDash(); }
+    if (e.code === 'Escape') { if (maps.isOpen()) maps.show(false); else if (!$('settings').hidden) $('settings-back').click(); else if (!$('dash-result').hidden) $('dash-close').click(); else if (dash.run) stopDash(); }
   });
+
+  // ---- Class Dash (dash.js): three classes at different blocks before the bell
+  // The beacon: a tall soft column of light over the next class's door, and a ring on the ground. 2 draw calls.
+  const beacon = new THREE.Group();
+  {
+    const mat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+      uniforms: { uT: { value: 0 } },
+      vertexShader: 'varying float vH; void main() { vH = uv.y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: `uniform float uT; varying float vH;
+        void main() { float a = (1.0 - vH) * (0.55 + 0.25 * sin(uT * 4.0 - vH * 12.0)); gl_FragColor = vec4(vec3(1.0, 0.78, 0.25) * a, a); }`,
+    });
+    beacon.add(new THREE.Mesh(new THREE.CylinderGeometry(2.4, 2.4, 80, 20, 1, true).translate(0, 40, 0), mat));
+    beacon.add(new THREE.Mesh(new THREE.RingGeometry(3.2, 4.2, 32).rotateX(-Math.PI / 2).translate(0, 0.15, 0),
+      new THREE.MeshBasicMaterial({ color: 0xffc23f, transparent: true, opacity: 0.8, depthWrite: false })));
+    beacon.visible = false; beacon.userData.mat = mat;
+    scene.add(beacon);
+  }
+  function doors() { // each academic block's door: the spot outside it that fast travel would land on
+    if (!dash.doors) dash.doors = BLOCKS.map(sl => places.bySlug(sl)).filter(Boolean).map(p => {
+      const [x, z] = freeSpot(p.x, p.z, true); return { id: p.id, name: p.name, x, z };
+    });
+    return dash.doors;
+  }
+  const short = name => name.split(' · ')[0];
+  function startDash() {
+    if (!playing) return;
+    unlockAudio(); $('dash-result').hidden = true;
+    const start = { x: player.pos.x, z: player.pos.z }, route = makeRoute(doors(), start, Math.random);
+    if (route.length < 2) return;
+    dash.bike = player.state.bike;
+    dash.run = createRun(route, start, dash.bike); dash.wait = 1.4;
+    $('dash').hidden = false; $('dash').classList.remove('warn'); $('hint').hidden = true;
+    $('banner').classList.remove('on');
+    countdown(); dashTarget();
+  }
+  function stopDash() {
+    dash.run = null; dash.wait = 0; beacon.visible = false; maps.setTarget(null);
+    $('dash').hidden = true; $('dash-go').hidden = true; if (!touch) $('hint').hidden = false;
+  }
+  function dashTarget() {
+    const t = dash.run.target();
+    beacon.position.set(t.x, heightAt(t.x, t.z), t.z); beacon.visible = true; maps.setTarget(t);
+    $('dash').querySelector('.d-name').textContent = t.name;
+    $('dash').querySelector('.d-leg').textContent = `${dash.run.leg + 1} / ${dash.run.route.length}`;
+  }
+  function dashResult() {
+    const run = dash.run, key = `dash.${routeKey(run.route)}${dash.bike ? '.bike' : ''}`, best = +store.get(key) || 0;
+    const el = $('dash-result'), title = el.querySelector('.r-title');
+    title.textContent = run.late ? 'Late! The bell rang' : 'Made it before the bell';
+    title.className = `r-title ${run.late ? 'late' : 'win'}`;
+    el.querySelector('.r-sub').textContent = `${run.route.map(p => short(p.name)).join(' → ')}${dash.bike ? ' · on the bike' : ' · on foot'}`;
+    el.querySelector('.r-time').textContent = run.late ? `${run.leg} of ${run.route.length} classes` : fmt(run.t);
+    el.querySelector('.r-splits').innerHTML = '';
+    run.route.forEach((p, i) => {
+      const li = document.createElement('li');
+      li.textContent = `${p.name}: ${i < run.splits.length ? fmt(run.splits[i]) : 'missed'}`;
+      el.querySelector('.r-splits').append(li);
+    });
+    let bestText = `The bell gave you ${fmt(run.limit)}.`;
+    if (!run.late) {
+      if (!best || run.t < best) { store.set(key, run.t.toFixed(2)); bestText += best ? ` New best on this route (was ${fmt(best)})!` : ' Your first time on this route.'; }
+      else bestText += ` Best on this route: ${fmt(best)}.`;
+    }
+    el.querySelector('.r-best').textContent = bestText;
+    stopDash(); el.hidden = false;
+    if (document.pointerLockElement) document.exitPointerLock();
+  }
+  $('btn-dash').addEventListener('click', () => { if (dash.run) stopDash(); else startDash(); });
+  $('dash-again').addEventListener('click', () => { $('dash-result').hidden = true; startDash(); canvas.focus(); });
+  $('dash-close').addEventListener('click', () => { $('dash-result').hidden = true; canvas.focus(); });
+  function dashTick(dt) {
+    if (!dash.run) return;
+    const d = $('dash');
+    if (dash.wait > 0) { // 3, 2, 1, go: the clock waits
+      dash.wait -= dt; const n = Math.ceil(dash.wait / 0.35);
+      $('dash-go').hidden = false; $('dash-go').textContent = dash.wait > 0.35 ? String(Math.min(3, n - 1)) : 'GO';
+      if (dash.wait <= 0) setTimeout(() => { $('dash-go').hidden = true; }, 350);
+    } else {
+      for (const ev of dash.run.update(dt, player.pos)) {
+        if (ev === 'class') { chime(); dashTarget(); }
+        else if (ev === 'warn') { warn(); d.classList.add('warn'); }
+        else if (ev === 'done') { chime(); fanfare(); dashResult(); return; }
+        else if (ev === 'late') { bell(); dashResult(); return; }
+      }
+    }
+    beacon.userData.mat.uniforms.uT.value += dt;
+    const t = dash.run.target(), dx = t.x - player.pos.x, dz = t.z - player.pos.z, a = player.state.camYaw;
+    const rx = dx * Math.cos(a) - dz * Math.sin(a), fy = -dx * Math.sin(a) - dz * Math.cos(a); // camera right, forward
+    d.querySelector('.d-arrow').style.transform = `rotate(${Math.atan2(rx, fy)}rad)`;
+    d.querySelector('.d-dist').textContent = `${Math.round(Math.hypot(dx, dz))} m`;
+    d.querySelector('.d-time').textContent = fmt(dash.run.left());
+  }
 
   // title flyover: a slow orbit over the campus at golden hour (unless ?time= says otherwise)
   const fly = { a: 0.6, r: 480, h: 150 };
@@ -220,7 +326,7 @@ async function main() {
     if (timeChoice === 'cycle') hour = (hour + dt / 60) % 24;
     applyTime(playing || fixed !== null ? hour : TIMES.golden);
     const fc = window.toolkit?.freeCam; // debug: a free camera { pos: [x, y, z], at: [x, y, z] }
-    if (playing) { if (!maps.isOpen()) player.update(dt); } else flyover(dt);
+    if (playing) { if (!maps.isOpen()) player.update(dt); dashTick(dt); } else flyover(dt);
     if (fc) { camera.position.set(...fc.pos); camera.lookAt(...fc.at); }
     sky.update(camera.position); trees.update(camera.position); for (const e of extras) e.update(camera, dt); shadows.update(camera);
     if (playing) {
@@ -234,6 +340,7 @@ async function main() {
   const info = { name, preset, post: post.stats, shadows: shadows.stats, grass: extras[0].stats, props: extras[1].stats, water: extras[2].stats, buildings: buildings.stats, landmarks: landmarks.stats, trees: trees.stats, places: places.list.length };
   if (qs.has('debug')) {
     installDebug({ renderer, frame, player, heightAt, info });
+    Object.assign(window.toolkit, { dash, startDash, stopDash }); // Class Dash: the run, for bot playtests
     const r = renderer.info; // for the qa-release canvas inspector
     Object.defineProperty(window, '__THREE_GAME_DIAGNOSTICS__', { get: () => ({ renderer: { calls: r.render.calls, triangles: r.render.triangles, geometries: r.memory.geometries, textures: r.memory.textures } }) });
   }
@@ -244,7 +351,7 @@ async function main() {
   clearTimeout(slow);
   bar(1, '');
   $('loading').classList.add('done');
-  if (qs.has('play')) play(); else screen('title');
+  if (qs.has('play')) { play(); if (qs.has('dash')) startDash(); } else screen('title');
 }
 
 main().catch(e => { console.error(e); if (!$('loading').classList.contains('error')) fail(`Something went wrong: ${e.message}`); });

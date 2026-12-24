@@ -3,7 +3,7 @@
 // - paintWorld(): land cover, paths and building footprints at ~1 px per metre, in the map palette. Tier 1
 //   landmarks are filled with the accent colour.
 // - Minimap: each frame (at most 10 Hz) blits a crop rotated so the camera's forward is up, plus the player arrow
-//   and a north tick. No per-frame allocation.
+//   and a north tick. No per-frame allocation. setTarget({ x, z }) adds a Class Dash marker (on the rim when far).
 // - Full map: north up; drag to pan, wheel or pinch to zoom, tap anywhere to fast-travel there; a search box lists
 //   every named place (places.js) and a tap on a result travels to it.
 import { toPts } from './geom.js';
@@ -52,7 +52,7 @@ export function createMaps({ data, places, player, travel, els }) {
 
   // ---- minimap
   const mini = els.mini, mg = mini.getContext('2d'), RANGE = 220; // metres from centre to edge
-  let miniAt = 0;
+  let miniAt = 0, target = null;
   function drawMini(now) {
     if (now - miniAt < 100) return; miniAt = now;
     const css = mini.clientWidth || 150, px = Math.round(css * dpr());
@@ -61,6 +61,13 @@ export function createMaps({ data, places, player, travel, els }) {
     mg.setTransform(1, 0, 0, 1, 0, 0); mg.fillStyle = MAP.ground; mg.fillRect(0, 0, px, px);
     mg.save(); mg.translate(c, c); mg.rotate(a); mg.scale(s, s); mg.translate(-player.pos.x, -player.pos.z);
     mg.drawImage(world.canvas, world.x0, world.z0, world.W, world.D); mg.restore();
+    if (target) { // rotate like the crop: forward is up
+      const dx = (target.x - player.pos.x) * s, dz = (target.z - player.pos.z) * s;
+      let tx = dx * Math.cos(a) - dz * Math.sin(a), ty = dx * Math.sin(a) + dz * Math.cos(a);
+      const r = Math.hypot(tx, ty), lim = c * 0.84; if (r > lim) { tx *= lim / r; ty *= lim / r; }
+      mg.beginPath(); mg.arc(c + tx, c + ty, px * 0.055, 0, Math.PI * 2); mg.fillStyle = '#ffd24a'; mg.fill();
+      mg.lineWidth = px * 0.015; mg.strokeStyle = '#1a0f06'; mg.stroke();
+    }
     arrow(mg, c, c, a - player.state.yaw, px * 0.07, MAP.hero);
     mg.font = `600 ${Math.round(px * 0.09)}px system-ui, sans-serif`; mg.textAlign = 'center'; mg.textBaseline = 'middle';
     mg.fillStyle = '#fff5ea'; mg.fillText('N', c + Math.sin(a) * c * 0.82, c - Math.cos(a) * c * 0.82);
@@ -140,5 +147,5 @@ export function createMaps({ data, places, player, travel, els }) {
   fc.addEventListener('wheel', e => { e.preventDefault(); zoom(Math.exp(-e.deltaY * 0.0015)); drawFull(); }, { passive: false });
   addEventListener('resize', drawFull);
 
-  return { drawMini, show, toggle: () => show(!open), isOpen: () => open, world };
+  return { drawMini, show, toggle: () => show(!open), isOpen: () => open, world, setTarget: t => { target = t; miniAt = 0; } };
 }
