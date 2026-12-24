@@ -3,6 +3,17 @@
 Source of truth between sessions (this VM's files don't persist). A fresh session continues from:
 "Continue the VIT simulator from PROGRESS.md". Read `DESIGN.md` first, then this file top to bottom.
 
+## Status (2026-12-24, later)
+
+- **v0.4 shipped**: the user wants it like Stanford Simulator, free roaming with no game rules, and the real campus as
+  seen from satellite, "the train, everything". Class Dash is off every menu (only `?play&dash` starts it).
+  Added: 715 buildings OSM lacks from Microsoft's satellite-traced footprints (1,016 in all) and the
+  Chennai-Bengaluru main line with moving trains. See Phase log.
+- **Satellite imagery on the ground** is not used: Esri/Google/Bing imagery may not be redistributed, and live use
+  needs a key on the user's account (ArcGIS Location Platform or Mapbox, both have free tiers). Ask the user before.
+- Next ideas: trees from Meta's 1 m canopy-height map (CC BY 4.0, satellite-derived), extend the world west to
+  Katpadi Junction station, building heights from Google Open Buildings 2.5D.
+
 ## Status (2026-12-24)
 
 - **v0.3 shipped (2026-12-24)**: the look-pass branch merged (species trees, grass, sky, lake mesh), a rideable
@@ -276,6 +287,24 @@ console errors, WebGL error 0, 8 landmark draw calls, 59k landmark triangles.
 Phone spots: `?play&at=tt&time=golden`, `?play&at=main-gate-fountain&time=noon`, `?play&at=tt&time=night`.
 
 **Next**: the look pass (sun shadows, film post, branching trees, grass tufts, camera rig), then bike + Class Dash.
+
+### v0.4: satellite buildings, the railway and trains; Class Dash off the menus (2026-12-24)
+
+- **Buildings** (`tools/add_satellite_layers.py --ms <csv.gz>`, tests in `tools/test_add_satellite_layers.py`):
+  Microsoft Global ML Building Footprints (traced from satellite imagery, ODbL), quadkey 123312202 file of the
+  2026-02-03 release: 965 footprints in the bbox, 715 added (ids `ms<k>`), the rest already in OSM (centre inside,
+  OSM centre inside, or 40 % of corners inside). No heights in the dataset for India: height from footprint area
+  (3.5 to 15.5 m); under 60 m2 is a shed. Most additions are in the town around the campus.
+- **Railway** (same tool, OSM API): the two main-line tracks (w70674255, w457160715) as paths `k: 'rail'`, w 6 m
+  corridor (ground paint, no trees or grass). `src/track.js` (pure: resample, 60 m running-average bed height kept
+  0.25 m above ground, poses, timetable; `tests/track.test.mjs`), `src/rail.js`: ballast bed with sloped sides,
+  broad-gauge rails, contact wire, instanced sleepers (0.9 m, 1.3 on Low) and OHE masts every 60 m, only inside
+  the world (+150 m). Trains: a red/cream electric loco + 16 blue ICF coaches at 24 m/s, alternating tracks and
+  directions, first one 6 s after load, then every 25-65 s gap; windows light at night; they push the player
+  aside; horn within 450 m and a distance-scaled rumble (`sfx.trainSound`). Debug: `toolkit.rail.seek(t)`.
+  Rail: 5 draw calls, ~150k triangles on High.
+- Class Dash: removed from the title menu, the HUD and the C key at the user's request ("useless restriction").
+- Checks: all node tests and tools unittests pass; `tools/check.mjs` desktop/phone/title/map OK.
 
 ### v0.3: look-pass merge, bicycle, Class Dash (2026-12-24)
 

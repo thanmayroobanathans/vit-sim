@@ -7,7 +7,7 @@
 //   ?play           skip the title screen
 //   ?debug          window.toolkit handles: snap, step, bench, go, look, freeCam, info
 //   ?data=<name>    another baked data file (default: vit)
-//   ?dash           start a Class Dash right away (with ?play)
+//   ?dash           start a Class Dash (a timed run between blocks; off the menus: free roaming is the game)
 import * as THREE from 'three';
 import { makeHeightField, buildTerrain } from './terrain.js';
 import { paintGround } from './ground.js';
@@ -22,6 +22,7 @@ import { createPost } from './post.js';
 import { buildGrass } from './grass.js';
 import { buildProps } from './props.js';
 import { buildWater } from './water.js';
+import { buildRail } from './rail.js';
 import { inside } from './geom.js';
 import { applyTime } from './look.js';
 import { PRESETS as TIMES, parseTime } from './tod.js';
@@ -67,7 +68,7 @@ async function main() {
     getJSON(`data/${encodeURIComponent(name)}-style.json`, false),
   ]);
   const credits = data.credits || [];
-  $('credit-dem').textContent = credits.filter(c => !c.includes('OpenStreetMap')).map(c => `Elevation: ${c}.`).join(' ') || 'Elevation: none (flat ground).';
+  $('credit-dem').textContent = credits.filter(c => !c.includes('OpenStreetMap')).map(c => c.startsWith('Buildings') ? `${c}.` : `Elevation: ${c}.`).join(' ') || 'Elevation: none (flat ground).';
   const slow = setTimeout(() => bar(0.6, 'Still building: phones take a little longer'), 12000);
 
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: P.aa, powerPreference: 'high-performance' });
@@ -94,7 +95,8 @@ async function main() {
   const sky = buildSky();
   scene.add(trees.group, sky.mesh);
   const ctx = { THREE, data, heightAt, buildings, ground, preset, scene };
-  const extras = [buildGrass(ctx), buildProps(ctx), buildWater(ctx)]; // look-pass modules, one owner each
+  const rail = buildRail(ctx);
+  const extras = [buildGrass(ctx), buildProps(ctx), buildWater(ctx), rail]; // look-pass modules, one owner each
   for (const e of extras) scene.add(e.group);
   const shadows = createShadows(renderer, scene, P.shadowMap, { hide: [sky.mesh] });
   const post = createPost(renderer, scene, camera, preset);
@@ -191,7 +193,6 @@ async function main() {
   const screen = id => { for (const s of ['title', 'settings', 'credits']) $(s).hidden = s !== id; };
   const play = () => { playing = true; screen(null); $('hud').hidden = false; canvas.focus(); updatePlace(performance.now(), true); };
   $('btn-play').addEventListener('click', play);
-  $('btn-title-dash').addEventListener('click', () => { play(); startDash(); });
   $('btn-title-settings').addEventListener('click', () => { settingsFrom = 'title'; screen('settings'); });
   $('btn-settings').addEventListener('click', () => { settingsFrom = null; screen('settings'); });
   $('settings-back').addEventListener('click', () => screen(settingsFrom));
@@ -200,7 +201,6 @@ async function main() {
   addEventListener('keydown', e => {
     if (e.target.closest?.('input')) return;
     if (e.code === 'KeyM' && playing) maps.toggle();
-    if (e.code === 'KeyC' && playing && !e.repeat) { if (dash.run) stopDash(); else startDash(); }
     if (e.code === 'Escape') { if (maps.isOpen()) maps.show(false); else if (!$('settings').hidden) $('settings-back').click(); else if (!$('dash-result').hidden) $('dash-close').click(); else if (dash.run) stopDash(); }
   });
 
@@ -271,7 +271,6 @@ async function main() {
     stopDash(); el.hidden = false;
     if (document.pointerLockElement) document.exitPointerLock();
   }
-  $('btn-dash').addEventListener('click', () => { if (dash.run) stopDash(); else startDash(); });
   $('dash-again').addEventListener('click', () => { $('dash-result').hidden = true; startDash(); canvas.focus(); });
   $('dash-close').addEventListener('click', () => { $('dash-result').hidden = true; canvas.focus(); });
   function dashTick(dt) {
@@ -326,7 +325,7 @@ async function main() {
     if (timeChoice === 'cycle') hour = (hour + dt / 60) % 24;
     applyTime(playing || fixed !== null ? hour : TIMES.golden);
     const fc = window.toolkit?.freeCam; // debug: a free camera { pos: [x, y, z], at: [x, y, z] }
-    if (playing) { if (!maps.isOpen()) player.update(dt); dashTick(dt); } else flyover(dt);
+    if (playing) { if (!maps.isOpen()) { player.update(dt); rail.collide(player.pos); } dashTick(dt); } else flyover(dt);
     if (fc) { camera.position.set(...fc.pos); camera.lookAt(...fc.at); }
     sky.update(camera.position); trees.update(camera.position); for (const e of extras) e.update(camera, dt); shadows.update(camera);
     if (playing) {
@@ -337,10 +336,10 @@ async function main() {
     }
     post.render(dt);
   };
-  const info = { name, preset, post: post.stats, shadows: shadows.stats, grass: extras[0].stats, props: extras[1].stats, water: extras[2].stats, buildings: buildings.stats, landmarks: landmarks.stats, trees: trees.stats, places: places.list.length };
+  const info = { name, preset, post: post.stats, shadows: shadows.stats, grass: extras[0].stats, props: extras[1].stats, water: extras[2].stats, rail: rail.stats, buildings: buildings.stats, landmarks: landmarks.stats, trees: trees.stats, places: places.list.length };
   if (qs.has('debug')) {
     installDebug({ renderer, frame, player, heightAt, info });
-    Object.assign(window.toolkit, { dash, startDash, stopDash }); // Class Dash: the run, for bot playtests
+    Object.assign(window.toolkit, { dash, startDash, stopDash, rail }); // Class Dash and the railway, for bot playtests
     const r = renderer.info; // for the qa-release canvas inspector
     Object.defineProperty(window, '__THREE_GAME_DIAGNOSTICS__', { get: () => ({ renderer: { calls: r.render.calls, triangles: r.render.triangles, geometries: r.memory.geometries, textures: r.memory.textures } }) });
   }

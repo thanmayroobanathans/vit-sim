@@ -14,7 +14,7 @@ export const palette = {
   glass: '#4e5b66', window: '#ffc67a',
   // ground paint: dusty dry-season grass, bare earth, warm paving
   ground: '#b3a470', grass: '#9c9a55', park: '#8f9a52', wood: '#6d7c3c', pitch: '#a2a45c',
-  water: '#4f7f8c', path: '#cdbfa6', road: '#5b5853', steps: '#c7bba5', paving: '#bfb4a2',
+  water: '#4f7f8c', path: '#cdbfa6', road: '#5b5853', steps: '#c7bba5', paving: '#bfb4a2', rail: '#7a7166',
   // trees: lots of them, deep to light green, jittered per tree
   crowns: ['#3f5a28', '#647f35', '#56702f', '#4d6a2c'], conifer: '#3e5530', trunk: '#6b5a48',
   // the player, and the game's own accent (not VIT's colours)

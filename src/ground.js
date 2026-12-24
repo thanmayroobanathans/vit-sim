@@ -20,7 +20,7 @@ function paint(ctx, data, field, s, mask) {
     for (const a of data.areas) if (a.k === k) { ctx.beginPath(); a.rings.map(toPts).forEach(ring); ctx.fill('evenodd'); }
   }
   ctx.lineCap = ctx.lineJoin = 'round';
-  for (const k of ['road', 'path', 'steps']) {
+  for (const k of ['rail', 'road', 'path', 'steps']) { // the railway corridor first: level crossings show the road
     ctx.strokeStyle = mask ? '#fff' : palette[k];
     for (const p of data.paths) if (p.k === k) {
       const pts = toPts(p.p);

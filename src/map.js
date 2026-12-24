@@ -9,7 +9,7 @@
 import { toPts } from './geom.js';
 
 const MAP = { ground: '#d3c49a', grass: '#b6b878', park: '#a9b46e', wood: '#8e9b5e', pitch: '#bcc07a', paving: '#d8cfbe',
-  water: '#6fa3b3', road: '#8a8378', path: '#efe6d3', steps: '#e2d8c4', building: '#8a7a66', edge: '#5e5244', hero: '#ff7a2f' };
+  water: '#6fa3b3', rail: '#4d4640', road: '#8a8378', path: '#efe6d3', steps: '#e2d8c4', building: '#8a7a66', edge: '#5e5244', hero: '#ff7a2f' };
 
 function paintWorld(data, t, heroIds) {
   const W = t.dx * (t.nx - 1), D = t.dz * (t.nz - 1), s = Math.min(1, 2400 / Math.max(W, D));
@@ -22,7 +22,7 @@ function paintWorld(data, t, heroIds) {
     for (const a of data.areas) if (a.k === k) { g.beginPath(); a.rings.map(toPts).forEach(ring); g.fill('evenodd'); }
   }
   g.lineCap = g.lineJoin = 'round';
-  for (const k of ['road', 'path', 'steps']) {
+  for (const k of ['rail', 'road', 'path', 'steps']) {
     g.strokeStyle = MAP[k];
     for (const p of data.paths) if (p.k === k) {
       const pts = toPts(p.p); g.lineWidth = Math.max(1, p.w * s);

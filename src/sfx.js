@@ -47,3 +47,31 @@ export function fanfare() {
   if (!ctx || muted) return; const t = ctx.currentTime;
   [523.3, 659.3, 784, 1046.5].forEach((f, k) => tone(f, t + k * 0.08, 0.6, { type: 'triangle', gain: 0.12 }));
 }
+
+// A passing train: a two-tone electric-loco horn, and a rumble (filtered noise) that swells as it nears.
+// Built lazily: nothing plays until the first click or tap has started audio.
+export function trainSound() {
+  let src = null, lp = null, vol = null;
+  function nodes() {
+    if (src || !ctx) return !!src;
+    const n = ctx.sampleRate * 2, buf = ctx.createBuffer(1, n, ctx.sampleRate), d = buf.getChannelData(0);
+    let b = 0; for (let i = 0; i < n; i++) { b = 0.97 * b + 0.03 * (Math.random() * 2 - 1); d[i] = b * 4; } // brown-ish noise
+    src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
+    lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 300;
+    vol = ctx.createGain(); vol.gain.value = 0;
+    src.connect(lp).connect(vol).connect(master); src.start();
+    return true;
+  }
+  return {
+    update(dist, speed) {
+      if (!nodes()) return;
+      const g = muted || !Number.isFinite(dist) ? 0 : Math.min(0.5, 30 / (dist + 25)) * (speed > 0 ? 1 : 0);
+      vol.gain.setTargetAtTime(g, ctx.currentTime, 0.3);
+      lp.frequency.setTargetAtTime(180 + 900 * Math.min(1, 60 / (dist + 1)), ctx.currentTime, 0.3); // closer: brighter clatter
+    },
+    horn() {
+      if (!ctx || muted) return; const t = ctx.currentTime;
+      for (const [f, at, d] of [[311, 0, 0.9], [370, 0, 0.9], [311, 1.2, 1.6], [370, 1.2, 1.6]]) tone(f, t + at, d, { type: 'sawtooth', gain: 0.035, attack: 0.04 });
+    },
+  };
+}
