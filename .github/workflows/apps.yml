@@ -46,11 +46,19 @@ jobs:
           sed -i "s/versionName \"1.0\"/versionName \"$VERSION\"/" android/app/build.gradle
           npx cap sync android
       - name: App icon
-        working-directory: apps/android
-        continue-on-error: true
+        working-directory: apps/android/android/app/src/main/res
         run: |
-          mkdir -p assets && cp ../../icons/icon-1024.png assets/icon-only.png && cp ../../icons/icon-1024.png assets/icon-foreground.png
-          npx --yes @capacitor/assets@3.0.5 generate --android --iconBackgroundColor '#16120e' --splashBackgroundColor '#16120e'
+          python3 -m pip install --quiet pillow
+          rm -rf mipmap-anydpi-v26   # plain PNG launcher icons, no adaptive-icon layers
+          python3 - <<'PY'
+          import os
+          from PIL import Image
+          src = Image.open(os.path.join(os.environ['GITHUB_WORKSPACE'], 'icons', 'icon-512.png')).convert('RGBA')
+          for d, s in {'mdpi': 48, 'hdpi': 72, 'xhdpi': 96, 'xxhdpi': 144, 'xxxhdpi': 192}.items():
+              im = src.resize((s, s), Image.LANCZOS)
+              for n in ('ic_launcher.png', 'ic_launcher_round.png'):
+                  im.save(f'mipmap-{d}/{n}')
+          PY
       - name: Build the APK
         working-directory: apps/android/android
         run: |
