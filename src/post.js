@@ -16,7 +16,7 @@ import { U } from './look.js';
 
 const FILM = {
   uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uRes: { value: new THREE.Vector2(1, 1) },
-    uExposure: { value: 1.0 }, uShoulder: { value: 0.8 }, uVignette: { value: 0.22 }, uGrain: { value: 0.035 },
+    uExposure: { value: 1.0 }, uShoulder: { value: 0.8 }, uVignette: { value: 0.22 }, uGrain: { value: 0.016 },
     uRealism: U.uRealism, uAcesExposure: { value: 1.0 } },
   vertexShader: /* glsl */`varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: /* glsl */`
@@ -54,7 +54,10 @@ const FILM = {
 };
 
 export function createPost(renderer, scene, camera, preset) {
-  if (preset === 'low') return { render() { renderer.render(scene, camera); }, resize() {}, stats: { film: false } };
+  if (preset === 'low') {
+    U.uGradeOn.value = 1;                                   // grade in the materials instead of a post pass
+    return { render() { renderer.getDrawingBufferSize(U.uRes.value); renderer.render(scene, camera); }, resize() {}, stats: { film: false, grade: 'shader' } };
+  }
   const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
   const composer = new EffectComposer(renderer, target);
   const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.22, 0.45, 0.98); // strength, radius, threshold (linear)

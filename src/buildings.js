@@ -269,6 +269,10 @@ function buildingMaterial() {
           float tint = fract(floor(tq.x) * 0.6180339 + floor(tq.y) * 0.7548776);
           col = mix(col, col * vec3(1.35, 1.3, 1.25), joint * near * 0.8) * mix(1.0, 0.9 + 0.2 * tint, near);
         }
+        if (uDetailOn > 0.5 && uRealism < 0.5) {                           // painted look: soft plaster and roof grain
+          vec4 wd0 = texture2D(uWallDet, kind > 0.5 ? vec2(u, v) / 2.6 : vWorld.xz / 3.5);
+          col *= mix(1.0, (kind > 0.5 ? wd0.r : wd0.g) * 2.0, 0.4 * (1.0 - glassAmt));
+        }
         if (uRealism > 0.5) {
           gGloss = glassAmt * 0.95;                                          // glass mirrors the sky and the sun
           col = mix(col, col * 0.45, glassAmt);                              // and shows little of the dim room behind

@@ -3,6 +3,19 @@
 Source of truth between sessions (this VM's files don't persist). A fresh session continues from:
 "Continue the VIT simulator from PROGRESS.md". Read `DESIGN.md` first, then this file top to bottom.
 
+## Status (2026-12-25, v1.1)
+
+- **v1.1 graphics pass for the APK** (threejs-aaa-graphics-builder scorecard, phone first):
+  - Low now has sun shadows in an 80 m box (1024 map); ground, grass and street/roof details only receive.
+    Weak phones drop them automatically once the render scale is at its floor and frames stay slow
+    (quality.js shadowStrikes). Phone shadow pass ~190k tris (tree twins ~37k of it).
+  - Low grades in the shaders (look.js grade(): S-curve, saturation, warm cast, vignette) since it has no post pass.
+  - Painted look gets soft plaster/roof/ground detail from the same WebP maps; High film grain halved.
+  - Event VFX (src/game/vfx.js): captures and discoveries play anticipation -> column + shockwave -> sparks, pooled.
+  - Scores (before -> after, phone/desktop): lighting 1/2 -> 2/2, materials 1.5/2 -> 2/2, VFX 1 -> 2; others ~2.
+    Not "showcase": building facades are still procedural extrusions; budgets over the skill's targets (phone ~570k
+    tris with shadows vs 300k, desktop ~1.1M vs 750k), relying on adaptive resolution and the shadow fallback.
+
 ## Status (2026-12-25, v0.9)
 
 - **v0.9: "like Stanford Simulator, use game theory"** (user picked every option offered).

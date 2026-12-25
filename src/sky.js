@@ -125,7 +125,7 @@ export function buildSky() {
         cloud = mix(cloud, hor, (1.0 - smoothstep(0.02, 0.3, d.y)) * 0.55);                                  // haze toward the horizon
         cloud = mix(cloud, overcast * mix(1.0, 0.8, lit), uRain);
         sky = mix(sky, cloud, dens * mix(1.0, 0.5, uNight));
-        gl_FragColor = vec4(sky, 1.0);
+        gl_FragColor = vec4(grade(sky), 1.0);
         #include <colorspace_fragment>
       }`,
   }));

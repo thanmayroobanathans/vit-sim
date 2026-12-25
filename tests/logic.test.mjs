@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sample, sunVector, lightVector, parseTime, PRESETS as TIMES } from '../src/tod.js';
 import { buildPlaces, slug } from '../src/places.js';
-import { bootPreset, pixelRatio, autoScale, lodTier, shadowFrame, gpuClass } from '../src/quality.js';
+import { bootPreset, pixelRatio, autoScale, lodTier, shadowFrame, gpuClass, shadowStrikes, PRESETS } from '../src/quality.js';
 import { stick, STICK_R } from '../src/touch.js';
 
 test('time of day: sun high at noon, low at golden hour, set by dusk; night is night', () => {
@@ -150,4 +150,12 @@ test('shadow frame: snapped to texels, stable under sub-texel moves, orthonormal
     assert.ok(Math.abs(d / a.texel - Math.round(d / a.texel)) < 1e-6);
   }
   assert.deepEqual(shadowFrame([0, 1, 0], [0, 0, 0], 100, 1000).forward, [-0, -1, -0]); // overhead sun still has a basis
+});
+
+test('weak phones drop shadows only at the scale floor, after repeated slow windows', () => {
+  assert.equal(shadowStrikes(0, 0.8, 60, 33), 0);          // still room to lower the resolution
+  assert.equal(shadowStrikes(0, 0.5, 60, 33), 1);
+  assert.equal(shadowStrikes(1, 0.5, 60, 33), 2);
+  assert.equal(shadowStrikes(1, 0.5, 30, 33), 0);          // a good window resets
+  assert.ok(PRESETS.low.shadowMap > 0 && PRESETS.low.shadowSize <= 100);
 });

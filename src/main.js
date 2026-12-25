@@ -32,7 +32,7 @@ import { inside } from './geom.js';
 import { applyTime, U } from './look.js';
 import { PRESETS as TIMES, parseTime } from './tod.js';
 import { buildPlaces } from './places.js';
-import { PRESETS, bootPreset, pixelRatio, autoScale, gpuClass } from './quality.js';
+import { PRESETS, bootPreset, pixelRatio, autoScale, gpuClass, shadowStrikes } from './quality.js';
 import { loadDetail } from './textures.js';
 import { tourStops, tourPose } from './flyover.js';
 import { installTouch } from './touch.js';
@@ -113,7 +113,7 @@ async function main() {
   bar(0.45, 'Terrain and ground'); await tick();
   const field = makeHeightField(data.terrain), { heightAt } = field;
   const ground = paintGround(data, field, renderer);
-  scene.add(buildTerrain(field, ground.texture));
+  const terrainMesh = buildTerrain(field, ground.texture); scene.add(terrainMesh);
 
   bar(0.6, 'Buildings'); await tick();
   const buildings = buildBuildings(data, heightAt, new Set(Object.keys(LANDMARKS)), style || {});
@@ -130,7 +130,10 @@ async function main() {
   const life = buildLife(ctx); // students, buses, cabs, cyclists, parked two-wheelers, gate-road traffic (life.js)
   const extras = [buildGrass(ctx), buildProps(ctx), buildWater(ctx), rail, details, life]; // look-pass modules, one owner each
   for (const e of extras) scene.add(e.group);
-  const shadows = createShadows(renderer, scene, P.shadowMap, { hide: [sky.mesh], size: P.shadowSize || 180 });
+  // on Low the flat ground, the grass and the small roof/street details only receive shadows: drawing them into the
+  // shadow map would cost more triangles than everything that visibly casts in the 80 m box
+  const shadowHide = preset === 'low' ? [sky.mesh, terrainMesh, extras[0].group, details.group].filter(Boolean) : [sky.mesh];
+  const shadows = createShadows(renderer, scene, P.shadowMap, { hide: shadowHide, size: P.shadowSize || 180 });
   const detail = loadDetail(renderer, preset);
   const post = createPost(renderer, scene, camera, preset);
 
@@ -366,11 +369,14 @@ async function main() {
     renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); post.resize(w, h);
   };
   addEventListener('resize', resize); resize();
+  let strikes = 0;
   function auto(ms) {
     if (qualityChoice !== 'auto') return;
     winMs += ms; winN++;
     if (winMs < 2000) return;
-    const next = autoScale(scale, winMs / winN, P.targetMs); winMs = winN = 0;
+    const avg = winMs / winN, next = autoScale(scale, avg, P.targetMs); winMs = winN = 0;
+    strikes = shadowStrikes(strikes, scale, avg, P.targetMs);
+    if (strikes >= 2 && shadows.stats.on) shadows.setEnabled(false);   // a weak phone: drop the sun shadows
     if (next !== scale) { scale = next; resize(); }
   }
 

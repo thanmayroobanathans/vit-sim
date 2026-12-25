@@ -39,6 +39,8 @@ export const U = {
   // 1 = the realistic look (soft Lambert sun, sky-dome ambient, specular, Fresnel sky reflection); 0 = the painted
   // two-tone look. Settings > Look flips it live (no reload: every shader branches on this one uniform).
   uRealism: { value: 1 },
+  // Low has no post pass: fog() and the sky grade and vignette in the shader instead (post.js sets uGradeOn).
+  uGradeOn: { value: 0 }, uRes: { value: new THREE.Vector2(1, 1) },
   // surface detail (textures.js fills these once the WebP maps arrive; until then they are flat grey = no change).
   // uDetailOn: 0 off, 1 albedo detail, 2 detail + normal maps
   uDetailOn: { value: 0 }, uGroundDet: { value: flat() }, uGroundNrmA: { value: flat() }, uGroundNrmB: { value: flat() },
@@ -138,7 +140,17 @@ export const FOG = /* glsl */`
 #ifndef LIGHT_DECLARES_SKY
 uniform vec3 uHorizon, uHorizonSun;
 #endif
-uniform vec4 uFog; uniform float uFogDesat;
+uniform vec4 uFog; uniform float uGradeOn; uniform vec2 uRes;
+// the film pass's look for presets without one: gentle S-curve, a little saturation, warm cast, soft vignette
+vec3 grade(vec3 c) {
+  if (uGradeOn < 0.5) return c;
+  vec3 s = clamp(c, 0.0, 1.0);
+  c = mix(c, s * s * (3.0 - 2.0 * s), 0.22);
+  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  c = mix(vec3(l), c, 1.1) * vec3(1.02, 1.0, 0.975);
+  vec2 q = gl_FragCoord.xy / uRes - 0.5;
+  return c * (1.0 - 0.32 * dot(q, q));
+} uniform float uFogDesat;
 vec3 horizonColor(vec3 dir) {
   vec2 d = normalize(dir.xz + 1e-5), s = normalize(uSunDir.xz + 1e-5);
   return mix(uHorizon, uHorizonSun, pow(max(dot(d, s), 0.0), 4.0));
@@ -149,7 +161,7 @@ vec3 fog(vec3 col, vec3 wp) {
   float hi = abs(v.y) > 0.01 ? (exp(-k * cameraPosition.y) - exp(-k * wp.y)) / (k * v.y) * d : exp(-k * cameraPosition.y) * d;
   float f = min(1.0 - (1.0 - fd) * exp(-uFog.y * max(hi, 0.0)), uFog.w);
   col = mix(col, vec3(dot(col, vec3(0.299, 0.587, 0.114))), uFogDesat * f);
-  return mix(col, horizonColor(v / max(d, 1e-3)), f);
+  return grade(mix(col, horizonColor(v / max(d, 1e-3)), f));
 }`;
 
 // One shared material for anything coloured per vertex (trees, the player, hand-built landmarks). Instanced meshes

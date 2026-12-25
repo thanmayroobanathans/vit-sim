@@ -11,6 +11,8 @@ import { SPOTS, POINTS, TEAMS, GROUPS, ACHIEVEMENTS, resolveSpots } from './spot
 import { checkDiscovery, checkAchievements, hint } from './discovery.js';
 import { RING } from './capture.js';
 import { createMarkers } from './markers.js';
+import { createBursts } from './vfx.js';
+import { TEAMS as TEAM_LIST } from './spots.js';
 import { chime, fanfare } from '../sfx.js';
 
 const KEY = 'btb.game';
@@ -36,6 +38,8 @@ export function createGame({ THREE, scene, camera, places, player, heightAt, fre
 
   const markers = createMarkers(THREE, layout, heightAt, { low: preset === 'low', teams: TEAMS });
   scene.add(markers.group); camera.layers.enable(1);
+  const bursts = createBursts(THREE, scene, heightAt, { low: preset === 'low' });
+  const teamColor = id => (TEAM_LIST.find(t => t.id === id) || {}).color || '#ffffff';
 
   // ---- toasts: discoveries, achievements, captures (queued, one at a time)
   const queue = []; let toastT = 0;
@@ -52,7 +56,7 @@ export function createGame({ THREE, scene, camera, places, player, heightAt, fre
   const foundCount = () => spots.filter(s => C.discovery().found[s.id]).length;
   function onDiscovery(ev) {
     for (const e of ev) {
-      if (e.type === 'spot') { chime(); toast(`Discovered · ${foundCount()} / ${spots.length}`, e.spot.name, e.spot.fact); }
+      if (e.type === 'spot') { chime(); bursts.burst(player.pos.x, player.pos.z, '#ffc24a', 'discover'); toast(`Discovered · ${foundCount()} / ${spots.length}`, e.spot.name, e.spot.fact); }
       else { fanfare(); toast('Achievement', e.ach.name, e.ach.desc, 'ach'); }
     }
     if (ev.length) { C.touch('discovery'); if (open && tab === 'discover') render(true); }
@@ -155,6 +159,7 @@ export function createGame({ THREE, scene, camera, places, player, heightAt, fre
     }
     if (C.isOn()) {
       for (const e of C.tick(dt, { humans: [{ team: C.team(), x: player.pos.x, z: player.pos.z }, ...others()] })) {
+        if (e.point && Math.hypot(e.point.x - camera.position.x, e.point.z - camera.position.z) < 450) bursts.burst(e.point.x, e.point.z, teamColor(e.team), 'capture');
         if (e.mine) { C.discovery().stats.caps++; fanfare(); toast(`Captured for ${e.team}`, e.point.name, `Worth ${e.point.v} influence a second while you hold it.`); onDiscovery(checkAchievements(C.discovery(), spots)); }
         else if (e.prev && e.prev === C.team()) toast(`${e.team} took it`, `Your ${e.point.name}`, '', 'lost');
       }
@@ -162,6 +167,7 @@ export function createGame({ THREE, scene, camera, places, player, heightAt, fre
     markers.group.visible = C.isOn();
     const view = C.isOn() ? C.view() : null;
     if (view) markers.update(view, camera, dt);
+    bursts.update(dt);
     hudT -= dt; renderT -= dt;
     if (hudT <= 0) { hudT = 0.2; hud(view || []); }
     if (open && renderT <= 0) { renderT = tab === 'discover' ? 2 : 0.5; render(); }
@@ -175,7 +181,7 @@ export function createGame({ THREE, scene, camera, places, player, heightAt, fre
     update(0, lastHour);
   }
 
-  const stats = { spots: spots.length, points: layout.length, found: foundCount, markers: markers.stats, on: () => C.isOn() };
-  return { update, show, toggle: () => show(), isOpen: () => open, setTab, stats, simulate, layout, spots, conquest: C, toast,
+  const stats = { spots: spots.length, points: layout.length, found: foundCount, markers: markers.stats, bursts: bursts.stats, on: () => C.isOn() };
+  return { update, show, toggle: () => show(), isOpen: () => open, setTab, stats, simulate, layout, spots, conquest: C, toast, bursts,
     setOthers: f => { others = typeof f === 'function' ? f : () => []; } };
 }

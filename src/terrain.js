@@ -74,7 +74,7 @@ export function buildTerrain(field, groundTex) {
         vec3 albedo = off ? uEdge : texture2D(uMap, vec2(uv.x, 1.0 - uv.y)).rgb;
         // softened normal: the DEM's small bumps (roofs and canopy in a surface model) must not throw shade at low sun
         vec3 n = normalize(mix(normalize(vN), vec3(0.0, 1.0, 0.0), 0.65));
-        if (uDetailOn > 0.5 && uRealism > 0.5 && !off) {
+        if (uDetailOn > 0.5 && !off) {                         // painted look: the same detail, softer
           // what this ground is, read from its painted colour: warm greys are road (dark) or paving and paths
           // (light); coloured ground is grass when green leads, red laterite soil otherwise
           float mx = max(albedo.r, max(albedo.g, albedo.b)), sat = (mx - min(albedo.r, min(albedo.g, albedo.b))) / max(mx, 1e-3);
@@ -85,8 +85,8 @@ export function buildTerrain(field, groundTex) {
           vec2 p1 = vWorld.xz / 3.2, p2 = mat2(0.8, -0.6, 0.6, 0.8) * vWorld.xz / 11.0;
           float m = texture2D(uGroundDet, vWorld.xz / 97.0).g;
           vec4 d = mix(texture2D(uGroundDet, p1), texture2D(uGroundDet, p2), 0.3 + 0.3 * m);
-          albedo *= mix(1.0, dot(d, w) * 2.0, 0.9) * mix(0.88, 1.12, m);
-          if (uDetailOn > 1.5) {
+          albedo *= mix(1.0, dot(d, w) * 2.0, mix(0.5, 0.9, uRealism)) * mix(0.9, 1.1, m);
+          if (uDetailOn > 1.5 && uRealism > 0.5) {
             vec4 na = texture2D(uGroundNrmA, p1), nb = texture2D(uGroundNrmB, p1);
             vec2 g = nrm2(na.xy) * w.x + nrm2(na.zw) * w.y + nrm2(nb.xy) * w.z + nrm2(nb.zw) * w.w;
             float fade = 1.0 - smoothstep(30.0, 140.0, distance(vWorld, cameraPosition));

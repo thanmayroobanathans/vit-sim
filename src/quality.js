@@ -5,7 +5,9 @@
 // WebGL context is created, so changing the preset in Settings reloads the page.
 
 export const PRESETS = {
-  low:  { aa: false, maxDpr: 1.25, maxPx: 1.0e6, treeFar: 700,  targetMs: 1000 / 30, shadowMap: 0 },
+  // Low: phones. Sun shadows only in a small 80 m box around the view (1024 map): grounds the player, crowds and
+  // nearby walls for a modest cost; everything farther is unshadowed.
+  low:  { aa: false, maxDpr: 1.25, maxPx: 1.0e6, treeFar: 700,  targetMs: 1000 / 30, shadowMap: 1024, shadowSize: 80 },
   high: { aa: true,  maxDpr: 2,    maxPx: 3.7e6, treeFar: 1600, targetMs: 1000 / 60, shadowMap: 2048, shadowSize: 180 },
   // Ultra: desktop graphics cards. Bigger, sharper sun shadows, ground-truth ambient occlusion, 4K-class pixels.
   ultra: { aa: true, maxDpr: 2,    maxPx: 8.3e6, treeFar: 2400, targetMs: 1000 / 60, shadowMap: 4096, shadowSize: 300, ao: true },
@@ -40,6 +42,12 @@ export function autoScale(scale, avgMs, targetMs) {
   if (avgMs > targetMs * 1.15) return Math.max(0.5, +(scale - 0.1).toFixed(2));
   if (avgMs < targetMs * 0.7) return Math.min(1, +(scale + 0.05).toFixed(2));
   return scale;
+}
+
+// Last resort for weak phones: once the render scale has hit its floor and frames are still slow for `need`
+// windows in a row, the sun shadows switch off (Auto only). Returns the new strike count; >= need means off.
+export function shadowStrikes(strikes, scale, avgMs, targetMs, need = 2) {
+  return scale <= 0.5 && avgMs > targetMs * 1.15 ? strikes + 1 : 0;
 }
 
 // tree detail tier for a cell whose nearest edge is d metres away: 0 near, 1 mid, 2 far (a lone crown)

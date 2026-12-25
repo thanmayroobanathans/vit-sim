@@ -6,7 +6,7 @@ import { U } from './look.js';
 import { shadowFrame } from './quality.js';
 
 export function createShadows(renderer, scene, mapSize, { size = 180, hide = [] } = {}) {
-  if (!mapSize) return { update() {}, stats: { mapSize: 0 } };
+  if (!mapSize) return { update() {}, setEnabled() {}, stats: { mapSize: 0 } };
   const depth = new THREE.DepthTexture(mapSize, mapSize);
   const target = new THREE.WebGLRenderTarget(mapSize, mapSize, { depthTexture: depth, depthBuffer: true });
   const far = 1400, cam = new THREE.OrthographicCamera(-size / 2, size / 2, size / 2, -size / 2, 1, far);
@@ -16,7 +16,10 @@ export function createShadows(renderer, scene, mapSize, { size = 180, hide = [] 
   const look = new THREE.Vector3(), mid = new THREE.Vector3();
 
   // camera: the view camera. The box sits a third of its size ahead of it, on the ground plane, where the eye looks.
+  let enabled = true;
+  function setEnabled(on) { enabled = !!on; U.uShadowOn.value = enabled ? 1 : 0; stats.on = enabled; }
   function update(camera) {
+    if (!enabled) return;
     camera.getWorldDirection(look); look.y = 0;
     if (look.lengthSq() < 1e-6) look.set(0, 0, -1);
     mid.copy(camera.position).addScaledVector(look.normalize(), size * 0.33);
@@ -31,5 +34,6 @@ export function createShadows(renderer, scene, mapSize, { size = 180, hide = [] 
     renderer.setRenderTarget(prevTarget); scene.overrideMaterial = null;
     hide.forEach((o, i) => { o.visible = was[i]; });
   }
-  return { update, stats: { mapSize, size } };
+  const stats = { mapSize, size, on: true };
+  return { update, setEnabled, stats };
 }
