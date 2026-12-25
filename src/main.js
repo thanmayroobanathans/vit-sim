@@ -240,7 +240,7 @@ async function main() {
   $('cz-done').addEventListener('click', () => screen('title'));
   const play = () => { playing = true; screen(null); $('hud').hidden = false; canvas.focus(); updatePlace(performance.now(), true); };
   $('btn-play').addEventListener('click', play);
-  $('btn-title-settings').addEventListener('click', () => { settingsFrom = 'title'; screen('settings'); });
+  $('btn-title-settings')?.addEventListener('click', () => { settingsFrom = 'title'; screen('settings'); });
   $('btn-settings').addEventListener('click', () => { settingsFrom = null; screen('settings'); });
   $('settings-back').addEventListener('click', () => screen(settingsFrom));
   $('btn-credits').addEventListener('click', () => screen('credits'));

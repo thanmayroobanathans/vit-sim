@@ -61,6 +61,7 @@ mkdirSync(path.join(out, 'data'));
 for (const f of DATA) cpSync(path.join(root, 'data', f), path.join(out, 'data', f), { recursive: true });
 cpSync(path.join(root, 'icons'), path.join(out, 'icons'), { recursive: true, filter: f => !f.endsWith('icon-1024.png') });
 cpSync(path.join(root, 'manifest.webmanifest'), path.join(out, 'manifest.webmanifest'));
+cpSync(path.join(root, 'og.jpg'), path.join(out, 'og.jpg'));                       // link-preview image
 writeFileSync(path.join(out, 'sw.js'), readFileSync(path.join(root, 'sw.js'), 'utf8').replace("const VERSION = 'dev';", `const VERSION = '${buildId}';`));
 cpSync(path.join(root, 'vendor/three/LICENSE'), path.join(out, 'THREE-LICENSE.txt'));
 writeFileSync(path.join(out, '.nojekyll'), '');

@@ -4,7 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#16120e">
-<meta name="description" content="Walk, ride and explore a 1:1 3D VIT Vellore campus in your browser. Unofficial fan project.">
+<meta name="description" content="A walkable, 1:1 stylised VIT Vellore campus in your browser. Ride past SJT, wander the hostel blocks, walk to Katpadi Junction.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="VIT Simulator">
+<meta property="og:description" content="A walkable, 1:1 stylised VIT Vellore campus in your browser. Ride past SJT, wander the hostel blocks, walk to Katpadi Junction.">
+<meta property="og:url" content="https://thanmayroobanathans.github.io/vit-sim/">
+<meta property="og:image" content="https://thanmayroobanathans.github.io/vit-sim/og.jpg">
+<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <meta name="mobile-web-app-capable" content="yes">
@@ -121,8 +128,11 @@
   .screen { position: fixed; inset: 0; z-index: 30; display: grid; align-content: end; justify-items: start;
             padding: calc(28px + var(--sat)) calc(28px + var(--sar)) calc(28px + var(--sab)) calc(28px + var(--sal));
             background: linear-gradient(to top, rgba(16,14,12,.88) 0%, rgba(16,14,12,.35) 45%, rgba(16,14,12,0) 70%); }
-  #title h1 { margin: 0; font-size: clamp(40px, 8vw, 84px); font-weight: 900; line-height: .95; letter-spacing: -.01em; text-shadow: 0 4px 24px rgba(0,0,0,.5); }
-  #title h1 span { color: var(--accent); }
+  #title h1 { margin: 0 0 24px; font-size: clamp(42px, 9vw, 92px); font-weight: 900; line-height: .95; letter-spacing: -.02em; text-shadow: 0 4px 24px rgba(0,0,0,.5); }
+  #title h1 span { color: var(--accent); font-weight: 300; }
+  #title .menu a.btn { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; color: var(--ink); background: rgba(255, 245, 234, 0.08); border: 1px solid var(--line); border-radius: 6px; padding: 10px 16px; min-height: 44px; }
+  #title .menu a.btn:hover { background: rgba(255, 245, 234, 0.16); }
+  #title .linkish { background: none; border: 0; padding: 0; min-height: 0; font: inherit; color: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
   #title .tag { margin: 10px 0 22px; font-size: clamp(15px, 2vw, 18px); opacity: .9; max-width: 34em; }
   #title .menu { display: flex; gap: 10px; flex-wrap: wrap; }
   #title .menu button.primary { min-width: 150px; font-size: 17px; }
@@ -245,11 +255,10 @@
 </div>
 
 <div id="title" class="screen" hidden>
-  <h1>VIT Vellore<br><span>Simulator</span></h1>
-  <p class="tag">A walk around the real VIT Vellore campus, mapped from OpenStreetMap, from noon heat to lit-up hostel nights.</p>
-  <div class="menu"><button id="btn-play" class="primary">Play</button><button id="btn-customize">Customize</button><button id="btn-friends">Play with friends</button><button id="btn-real" onclick="location.href='real.html'" title="Google's photographed 3D campus">Real 3D</button><button id="btn-title-settings">Settings</button><button id="btn-credits">Credits</button></div>
+  <h1>VIT<span>Simulator</span></h1>
+  <div class="menu"><button id="btn-play" class="primary">Play</button><button id="btn-customize">Customize character</button><a class="btn" id="btn-world" href="https://stanfordsimulator.com/world/" target="_blank" rel="noopener">Explore the world</a></div>
   <div id="tour-name" class="tour-name"></div>
-  <div class="legal">Unofficial fan project. <strong>Not affiliated with VIT.</strong> Map data © OpenStreetMap contributors.</div>
+  <div class="legal"><button id="btn-credits" class="linkish">© OpenStreetMap contributors</button> · Not affiliated with VIT</div>
 </div>
 
 <div id="settings" class="screen" hidden>
@@ -258,6 +267,7 @@
     <fieldset><legend>Graphics</legend><div class="seg" data-setting="quality"><button data-v="auto">Auto</button><button data-v="low">Low</button><button data-v="high">High</button><button data-v="ultra">Ultra</button></div>
       <p class="note">Low suits phones, Ultra a gaming PC. Changing it reloads the page.</p></fieldset>
     <fieldset><legend>Look</legend><div class="seg" data-setting="look"><button data-v="real">Realistic</button><button data-v="painted">Painted</button></div></fieldset>
+    <fieldset><legend>More</legend><p class="note"><a href="real.html">Real 3D</a>: walk Google's photographed 3D campus (needs a Google Maps key). Play with friends: press G in the game.</p></fieldset>
     <fieldset><legend>Sound</legend><div class="seg" data-setting="sound"><button data-v="on">On</button><button data-v="off">Off</button></div></fieldset>
     <fieldset><legend>Time of day</legend><div class="seg" data-setting="time"><button data-v="cycle">Cycle</button><button data-v="noon">Noon</button><button data-v="golden">Golden hour</button><button data-v="dusk">Dusk</button><button data-v="night">Night</button></div></fieldset>
     <button id="settings-back" class="primary">Done</button>
