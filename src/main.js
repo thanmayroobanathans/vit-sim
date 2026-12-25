@@ -16,6 +16,7 @@ import { buildBuildings } from './buildings.js';
 import { buildTrees } from './trees.js';
 import { buildSky } from './sky.js';
 import { createPlayer } from './player.js';
+import { mountCustomizer } from './character.js';
 import { installDebug } from './debug.js';
 import { LANDMARKS, buildLandmarks } from './landmarks/index.js';
 import { createShadows } from './shadows.js';
@@ -33,10 +34,12 @@ import { PRESETS as TIMES, parseTime } from './tod.js';
 import { buildPlaces } from './places.js';
 import { PRESETS, bootPreset, pixelRatio, autoScale, gpuClass } from './quality.js';
 import { loadDetail } from './textures.js';
+import { tourStops, tourPose } from './flyover.js';
 import { installTouch } from './touch.js';
 import { createMaps } from './map.js';
 import { BLOCKS, makeRoute, createRun, routeKey, fmt } from './dash.js';
 import { unlockAudio, setMuted, chime, countdown, warn, bell, fanfare } from './sfx.js';
+import { createGame } from './game/index.js';
 
 const $ = id => document.getElementById(id);
 const bar = (p, text) => { $('bar').style.transform = `scaleX(${p})`; if (text) $('status').textContent = text; };
@@ -84,7 +87,7 @@ async function main() {
   const qualityChoice = qs.get('q') || store.get('quality') || 'auto';
   const gpuName = probeGPU(), gpu = gpuClass(gpuName);
   const preset = bootPreset(qualityChoice, touch, gpu), P = PRESETS[preset];
-  let lookChoice = ({ real: 'real', painted: 'painted' })[qs.get('look')] || store.get('look') || 'real';
+  let lookChoice = ({ real: 'real', painted: 'painted' })[qs.get('look')] || store.get('look') || 'painted';
   U.uRealism.value = lookChoice === 'real' ? 1 : 0;
 
   bar(0.02, 'Loading the campus map');
@@ -190,6 +193,8 @@ async function main() {
     els: { mini: $('mini'), full: $('mapview'), fullCanvas: $('mapcanvas'), search: $('search'), results: $('results') } });
   $('btn-map').addEventListener('click', () => maps.show(true));
   $('map-close').addEventListener('click', () => maps.show(false));
+  // the optional game layer (src/game): Discover VIT and Campus Conquest; G or the flag button opens its panel
+  const game = createGame({ THREE, scene, camera, places, player, heightAt, freeSpot, preset });
   if (touch) { $('touch').hidden = false; installTouch($('touch'), intent, { onMap: () => maps.show(true) }); $('hint').hidden = true; }
 
   // ---- spawn: ?at=, else the plaza inside the main gate, looking into campus
@@ -222,7 +227,11 @@ async function main() {
   }));
   syncSettings();
   let playing = false, settingsFrom = null;
-  const screen = id => { for (const s of ['title', 'settings', 'credits']) $(s).hidden = s !== id; };
+  let customizing = false; // the title's Customize screen: the camera turns to face the student (player.showcase)
+  const screen = id => { for (const s of ['title', 'settings', 'credits', 'customize']) $(s).hidden = s !== id; customizing = id === 'customize'; };
+  mountCustomizer($('cz-body'), player);
+  $('btn-customize').addEventListener('click', () => screen('customize'));
+  $('cz-done').addEventListener('click', () => screen('title'));
   const play = () => { playing = true; screen(null); $('hud').hidden = false; canvas.focus(); updatePlace(performance.now(), true); };
   $('btn-play').addEventListener('click', play);
   $('btn-title-settings').addEventListener('click', () => { settingsFrom = 'title'; screen('settings'); });
@@ -233,7 +242,8 @@ async function main() {
   addEventListener('keydown', e => {
     if (e.target.closest?.('input')) return;
     if (e.code === 'KeyM' && playing) maps.toggle();
-    if (e.code === 'Escape') { if (maps.isOpen()) maps.show(false); else if (!$('settings').hidden) $('settings-back').click(); else if (!$('dash-result').hidden) $('dash-close').click(); else if (dash.run) stopDash(); }
+    if (e.code === 'KeyG' && playing) game.toggle();
+    if (e.code === 'Escape') { if (game.isOpen()) game.show(false); else if (maps.isOpen()) maps.show(false); else if (!$('settings').hidden) $('settings-back').click(); else if (customizing) $('cz-done').click(); else if (!$('dash-result').hidden) $('dash-close').click(); else if (dash.run) stopDash(); }
   });
 
   // ---- Class Dash (dash.js): three classes at different blocks before the bell
@@ -328,12 +338,20 @@ async function main() {
     d.querySelector('.d-time').textContent = fmt(dash.run.left());
   }
 
-  // title flyover: a slow orbit over the campus at golden hour (unless ?time= says otherwise)
-  const fly = { a: 0.6, r: 480, h: 150 };
+  // title flyover: the camera circles each VIT landmark in turn and glides to the next (src/flyover.js), its name
+  // under the title; falls back to a slow orbit over the campus if none of the landmarks are in the data
+  const stops = tourStops(data.buildings, heightAt), fly = { t: 0, a: 0.6, name: '' };
+  const tourName = document.getElementById('tour-name');
   function flyover(dt) {
-    fly.a += dt * 0.035;
-    camera.position.set(Math.cos(fly.a) * fly.r, heightAt(0, 0) + fly.h, Math.sin(fly.a) * fly.r * 0.7);
-    camera.lookAt(0, 20, 0);
+    fly.t += Number.isFinite(dt) ? dt : 0;
+    const p = tourPose(stops, fly.t);
+    if (p) {
+      camera.position.set(...p.pos); camera.lookAt(...p.at);
+      if (tourName && p.name !== fly.name) { fly.name = p.name; tourName.textContent = p.name; }
+    } else {
+      fly.a += dt * 0.035;
+      camera.position.set(Math.cos(fly.a) * 480, heightAt(0, 0) + 150, Math.sin(fly.a) * 336); camera.lookAt(0, 20, 0);
+    }
     if (Math.abs(camera.fov - 50) > 0.05) { camera.fov = 50; camera.updateProjectionMatrix(); }
   }
 
@@ -357,7 +375,7 @@ async function main() {
     if (timeChoice === 'cycle') hour = (hour + dt / 60) % 24;
     applyTime(playing || fixed !== null ? hour : TIMES.golden);
     const fc = window.toolkit?.freeCam; // debug: a free camera { pos: [x, y, z], at: [x, y, z] }
-    if (playing) { if (!maps.isOpen()) { interiors.update(player.pos); player.update(dt); rail.collide(player.pos); life.collide(player.pos); } dashTick(dt); } else flyover(dt);
+    if (playing) { if (!maps.isOpen()) { interiors.update(player.pos); player.update(dt); rail.collide(player.pos); life.collide(player.pos); } dashTick(dt); } else if (customizing) player.showcase(dt); else flyover(dt);
     if (fc) { camera.position.set(...fc.pos); camera.lookAt(...fc.at); }
     if (playing) { // indoors in a landmark: hide its outside model (its own floor slabs would cover the ceiling)
       const inId = interiors.insideOf(player.pos.x, player.pos.z) || interiors.insideOf(camera.position.x, camera.position.z);
@@ -366,16 +384,17 @@ async function main() {
     sky.update(camera.position); trees.update(camera.position); for (const e of extras) e.update(camera, dt, hour); shadows.update(camera);
     if (playing) {
       const now = performance.now();
-      updatePlace(now); maps.drawMini(now);
+      updatePlace(now); maps.drawMini(now); game.update(dt, hour);
       const h = Math.floor(hour), m = Math.floor((hour - h) * 60);
       $('clock').textContent = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
     }
     post.render(dt);
   };
-  const info = { name, preset, gpu: gpuName, look: () => lookChoice, detail: detail.stats, post: post.stats, shadows: shadows.stats, grass: extras[0].stats, props: extras[1].stats, water: extras[2].stats, rail: rail.stats, details: details.stats, life: life.stats, interiors: interiors.stats, buildings: buildings.stats, landmarks: landmarks.stats, trees: trees.stats, places: places.list.length };
+  const info = { name, preset, gpu: gpuName, look: () => lookChoice, detail: detail.stats, post: post.stats, shadows: shadows.stats, grass: extras[0].stats, props: extras[1].stats, water: extras[2].stats, rail: rail.stats, details: details.stats, life: life.stats, interiors: interiors.stats, buildings: buildings.stats, landmarks: landmarks.stats, trees: trees.stats, places: places.list.length, game: game.stats };
   if (qs.has('debug')) {
     installDebug({ renderer, frame, player, heightAt, info });
     Object.assign(window.toolkit, { dash, startDash, stopDash, rail, interiors, scene, camera }); // Class Dash and the railway, for bot playtests
+    window.toolkit.game = game; // the game layer: game.simulate(s), game.show(), game.conquest (getState, applyRemote, ...)
     const r = renderer.info; // for the qa-release canvas inspector
     Object.defineProperty(window, '__THREE_GAME_DIAGNOSTICS__', { get: () => ({ renderer: { calls: r.render.calls, triangles: r.render.triangles, geometries: r.memory.geometries, textures: r.memory.textures } }) });
   }

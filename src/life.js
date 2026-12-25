@@ -11,6 +11,20 @@
 // motorbike), parked bicycles. People walk in the vertex shader (legs and arms swing about hip and shoulder);
 // pure logic (network, schedules, routes, braking) lives in life-core.js and is tested in tests/life.test.mjs.
 //
+// Smart crowds and traffic (game theory, all pure and tested):
+//   life-trips.js  who goes where by the clock: VIT's class changes (FFCS slots), lunch, evenings; a gravity model
+//                  splits each place's trips over hostels, academic blocks, the library, food courts and grounds
+//   life-game.js   route choice as a congestion game: the Wardrop (Nash) equilibrium on the walk network's junction
+//                  graph (BPR link costs, path-based gradient projection, a few origins a frame, one sweep every
+//                  T.sweep s); travellers are drawn from its route flows by Little's law and walk slower on crowded
+//                  links. The walk network is stitched across OSM gaps and joined through the railway subways.
+//   life-yield.js  giving way as a game of chicken (right of way, waiting time, speed, impatience; risk dominance and
+//                  a fixed tie-break): students crossing vs vehicles, vehicles at junctions (one go-ahead at a time);
+//                  vehicles also brake for anyone in their lane.
+// stats (toolkit.info.life): travellers, wanderers, gap (relative gap of the last sweep), yieldsPerMin, crossing,
+// waitingToCross, cpu { game, people, vehicles } ms, game { ods, origins, demand, byPurpose, places, sweeps,
+// gapHistory, expected, yields }; debug: busiest(n), crossings(), stopped(), sim(sec, until), places, placeDebug().
+//
 // Looks, from photos (see the life report): SML midi-buses, white with a black glazed band, an amber side stripe and a
 // thin pink line on the bumper (vit.ac.in photos 049 and 061); students in shirts, T-shirts and kurtis with VIT's
 // light-blue lanyard and ID card, backpacks (vit.ac.in student.webp); cars parked at an angle on the main-gate roads and
@@ -21,11 +35,15 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { U, LIGHT, FOG, palette } from './look.js';
 import { inside, rng, toPts, centroid, area, closest } from './geom.js';
 import * as C from './life-core.js';
+import * as Gm from './life-game.js';
+import * as Tr from './life-trips.js';
+import * as Y from './life-yield.js';
+import { HOSTELS } from './landmarks/hostel.js';
 
 const TUNE = {
-  low: { people: 200, radius: 150, lod: 32, vehR: 320, bus: 3, shuttle: 3, car: 5, rider: 10, auto: 8, gcar: 4, grider: 6,
+  low: { people: 200, radius: 150, sweep: 4, perFrame: 2, lod: 32, vehR: 320, bus: 3, shuttle: 3, car: 5, rider: 10, auto: 8, gcar: 4, grider: 6,
     parkR: 100, parkCap: { two: 220, cycle: 220, car: 30 }, stand: 6 },
-  high: { people: 620, radius: 250, lod: 65, vehR: 560, bus: 6, shuttle: 6, car: 12, rider: 28, auto: 14, gcar: 9, grider: 14,
+  high: { people: 620, radius: 250, sweep: 3, perFrame: 4, lod: 65, vehR: 560, bus: 6, shuttle: 6, car: 12, rider: 28, auto: 14, gcar: 9, grider: 14,
     parkR: 170, parkCap: { two: 600, cycle: 600, car: 80 }, stand: 10 },
 };
 TUNE.ultra = { ...TUNE.high, people: 820, radius: 280, lod: 80, parkR: 220, parkCap: { two: 900, cycle: 900, car: 110 } };
@@ -409,7 +427,7 @@ function instanced(geo, mat, cap, extra = {}) {
 export function buildLife({ data, heightAt, buildings, preset }) {
   const T = TUNE[preset] || TUNE.high, group = new THREE.Group(), rand = rng(20261224);
   group.name = 'life';
-  const stats = { people: 0, near: 0, far: 0, target: 0, vehicles: {}, parked: {}, drawCalls: 0, triangles: 0, crowd: 0, network: {} };
+  const stats = { people: 0, travellers: 0, wanderers: 0, gap: 1, yieldsPerMin: 0, crossing: 0, waitingToCross: 0, near: 0, far: 0, target: 0, vehicles: {}, parked: {}, drawCalls: 0, triangles: 0, crowd: 0, network: {} };
   const noop = { group, stats, update() {}, collide() {} };
   if (!data.paths?.length) return noop;
 
@@ -433,13 +451,28 @@ export function buildLife({ data, heightAt, buildings, preset }) {
   const zoneAt = (x, z) => (inCampus(x, z) ? 1 : Math.hypot(x - gate[0], z - gate[1]) < GATE_R ? 2 : 0);
 
   // ---- the network: roads, paths and steps, minus samples inside buildings
-  const net = C.buildNet(data.paths, { step: 4, zoneAt, blocked: solid });
+  // OSM's walkways stop short of each other and are cut under building footprints: dead ends are stitched to the
+  // nearest open node within 22 m (not across buildings, the railway or water), which joins the pieces and gives the
+  // route game real alternatives (students cut across open ground)
+  const water = (data.areas || []).filter(a => a.k === 'water').map(a => a.rings.map(toPts));
+  const wet = (x, z) => water.some(r => inside(r, x, z));
+  const open = (x0, z0, x1, z1) => { const n = Math.ceil(Math.hypot(x1 - x0, z1 - z0) / 2); for (let i = 1; i < n; i++) { const t = i / n, x = x0 + (x1 - x0) * t, z = z0 + (z1 - z0) * t; if (solid(x, z) || nearRail(x, z, 3) || wet(x, z) || !zoneAt(x, z)) return false; } return true; };
+  const net0 = C.buildNet(data.paths, { step: 4, zoneAt, blocked: solid });
+  // the railway splits the campus (men's hostels north of it): the subways under it (OSM footways just outside the
+  // campus outline, by the "TT Subway", "Souvenier Subway" and "Subway" names) are walkable
+  const subways = (data.places || []).filter(p => /subway/i.test(p.name || ''));
+  const subwayAt = (x, z) => subways.some(p => Math.hypot(x - p.x, z - p.z) < 60);
+  const net1 = C.stitch(net0, e => C.edgeZone(net0, e) > 0, open);
+  const midOf = (n, e) => [(n.x[n.a[e]] + n.x[n.b[e]]) / 2, (n.z[n.a[e]] + n.z[n.b[e]]) / 2];
+  const subwayEdge = (n, e) => C.edgeZone(n, e) === 2 && n.kind[e] !== C.KIND.road && subwayAt(...midOf(n, e));
+  const net = C.joinPieces(net1, e => C.edgeZone(net1, e) === 1 || subwayEdge(net1, e), open);
   const grid = C.edgeGrid(net, 50);
   const mid = e => [(net.x[net.a[e]] + net.x[net.b[e]]) / 2, (net.z[net.a[e]] + net.z[net.b[e]]) / 2];
   const ez = e => C.edgeZone(net, e);
   const toGate = e => { const [x, z] = mid(e); return Math.hypot(x - gate[0], z - gate[1]); };
   const walk = new Uint8Array(net.m);
-  for (let e = 0; e < net.m; e++) walk[e] = ez(e) === 1 || (ez(e) === 2 && toGate(e) < SHOPS_R) ? 1 : 0;
+  const subway = new Uint8Array(net.m);
+  for (let e = 0; e < net.m; e++) { subway[e] = subwayEdge(net, e) ? 1 : 0; walk[e] = ez(e) === 1 || subway[e] || (ez(e) === 2 && toGate(e) < SHOPS_R) ? 1 : 0; }
   const campusRoad = e => net.kind[e] === C.KIND.road && ez(e) === 1;
   // OSM's campus roads are mostly trees of service roads (few loops): vehicles drive the big connected pieces,
   // prefer the loops and the wide roads, and pull up at the end of a branch (recycled once out of sight)
@@ -449,7 +482,7 @@ export function buildLife({ data, heightAt, buildings, preset }) {
   // through traffic on the gate road: dead ends near the gate are cut, far ends (the world's edge) stay open
   const gateRoad = C.core(net, e => net.kind[e] === C.KIND.road && ez(e) === 2 && net.w[e] >= 7,
     v => Math.hypot(net.x[v] - gate[0], net.z[v] - gate[1]) < GATE_R - 120);
-  stats.network = { nodes: net.n, edges: net.m, walk: Math.round(lenOf(walk)), drive: Math.round(lenOf(coreCampus)), loops: Math.round(lenOf(loops)), gateRoad: Math.round(lenOf(gateRoad)) };
+  stats.network = { nodes: net.n, edges: net.m, stitched: net.stitched, joins: net.joins, walk: Math.round(lenOf(walk)), drive: Math.round(lenOf(coreCampus)), loops: Math.round(lenOf(loops)), gateRoad: Math.round(lenOf(gateRoad)) };
 
   // ---- places that pull people: academic blocks, hostels, food courts (names from OSM/MS footprints)
   const ACAD = /main building|visvesvaraya|naidu|silver jubilee|technology tower|tt annexe|research park|mahatma gandhi block|cdmm|library|anna auditorium|cs hall|estates office|pre-clinical|health centre/i;
@@ -487,6 +520,123 @@ export function buildLife({ data, heightAt, buildings, preset }) {
       busyW[e] = C.busy(pullOf, f, net.kind[e], net.w[e]);
     }
   }
+
+  // ======================================================== trips and the route game ===============================
+  // Real origins and destinations (hostel blocks from landmarks/hostel.js, the academic blocks, the library, food
+  // courts and grounds by name), demand by hour from life-trips.js, routes from the Wardrop equilibrium of
+  // life-game.js on the walk network's junction graph. The equilibrium is updated a few origins per frame: one full
+  // sweep every T.sweep seconds.
+  const ringD = (ring, x, z) => { let b = Infinity; for (let i = 0; i < ring.length; i++) b = Math.min(b, closest(x, z, ...ring[i], ...ring[(i + 1) % ring.length])[2]); return Math.sqrt(b); };
+  const walkPieces = C.pieces(net, e => walk[e] === 1, 0);
+  let giant = 0; walkPieces.sizes.forEach((s, i) => { if (s > walkPieces.sizes[giant]) giant = i; });
+  const onGiant = e => walk[e] === 1 && walkPieces.comp[e] === giant;
+  const ACADB = /main building|visvesvaraya|naidu|silver jubilee|technology tower|tt annexe|research park|mahatma gandhi block|cdmm|cs hall|pre-clinical/i;
+  const GROUNDB = /ground|stadium|indoor sports|running track|court|swimming/i;
+  const tplaces = [];
+  const addPlace = (kind, x, z, ring, size, name, lh = false) => {
+    if (!ring && tplaces.some(q => q.kind === kind && Math.hypot(q.x - x, q.z - z) < 15)) return; // OSM lists some twice
+    tplaces.push({ kind, x, z, ring, size, name, lh, j: -1, door: -1 });
+  };
+  for (const b of data.buildings) {
+    const nm = b.name || '', ring = toPts(b.rings[0]), [x, z] = centroid(ring), A = Math.abs(area(ring)), fl = Math.max(1, Math.round((b.h || 6) / 3.4));
+    if (!zoneAt(x, z)) continue;
+    if (HOSTELS[b.id]) addPlace('hostel', x, z, ring, A * fl, nm || b.id, !!HOSTELS[b.id].lh);
+    else if (/library/i.test(nm)) addPlace('library', x, z, ring, A * fl, nm);
+    else if (ACADB.test(nm)) addPlace('acad', x, z, ring, A * fl, nm);
+    else if (FOOD.test(nm)) addPlace('food', x, z, ring, Math.max(60, A), nm);
+    else if (GROUNDB.test(nm)) addPlace('ground', x, z, ring, 1, nm);
+  }
+  for (const p of data.places || []) {
+    const k = p.kind || '';
+    if (!zoneAt(p.x, p.z) || /^building=/.test(k)) continue;
+    if (/fast_food|cafe|restaurant|food_court/.test(k)) addPlace('food', p.x, p.z, null, 60, p.name || 'food');
+    else if (/leisure=(pitch|track|swimming_pool)|recreation_ground/.test(k) || /ground$/i.test(p.name || '')) addPlace('ground', p.x, p.z, null, 1, p.name || 'ground');
+  }
+  // sizes in people (INFERRED totals: about 19,000 hostel residents and as many class seats; food courts by floor area)
+  const NORM = { hostel: 19000, acad: 19000, library: 1500, food: 5000 };
+  for (const k in NORM) { const L = tplaces.filter(p => p.kind === k), s = L.reduce((a, p) => a + p.size, 0); for (const p of L) p.size *= NORM[k] / (s || 1); }
+  for (const p of tplaces) if (p.kind === 'ground') p.size = 400;
+  // each place's door: the walk-network node nearest its outline (on the biggest connected piece)
+  const doors = new Set();
+  for (const p of tplaces) {
+    const rad = p.ring ? Math.max(...p.ring.map(([x, z]) => Math.hypot(x - p.x, z - p.z))) : 0;
+    let best = -1, bd = 40;
+    for (const e of grid.near(p.x, p.z, rad + 40)) {
+      if (!onGiant(e)) continue;
+      for (const v of [net.a[e], net.b[e]]) { const d = p.ring ? ringD(p.ring, net.x[v], net.z[v]) : Math.hypot(net.x[v] - p.x, net.z[v] - p.z); if (d < bd) { bd = d; best = v; } }
+    }
+    p.door = best; if (best >= 0) doors.add(best);
+  }
+  const KG = Gm.contract(net, onGiant, v => doors.has(v));
+  for (const p of tplaces) p.j = p.door >= 0 ? KG.jOf[p.door] : -1;
+  const placesOk = tplaces.filter(p => p.j >= 0);
+  const game = Gm.assignment(KG.G);
+  // link boxes (for "which routes pass near the camera")
+  const LB = new Float32Array(KG.G.m * 4);
+  KG.links.forEach((L, l) => {
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    for (const e of L.edges) for (const v of [net.a[e], net.b[e]]) { x0 = Math.min(x0, net.x[v]); x1 = Math.max(x1, net.x[v]); z0 = Math.min(z0, net.z[v]); z1 = Math.max(z1, net.z[v]); }
+    LB.set([x0, z0, x1, z1], l * 4);
+  });
+  // zebra zones: campus roads within 55 m of an academic block or the library (details.js paints zebras there):
+  // students have the right of way; elsewhere vehicles do
+  const zebra = new Uint8Array(net.m);
+  for (const p of tplaces) {
+    if (!p.ring || (p.kind !== 'acad' && p.kind !== 'library')) continue;
+    for (const e of grid.near(p.x, p.z, Math.sqrt(p.size) + 90)) if (net.kind[e] === C.KIND.road) { const [x, z] = mid(e); if (ringD(p.ring, x, z) < 55) zebra[e] = 1; }
+  }
+  let demandHour = -99, demandAt = -99, credit = 0, clock = 0;
+  const GS = { ods: 0, origins: 0, demand: 0, byPurpose: {}, places: {}, junctions: KG.G.n, links: KG.G.m };
+  for (const p of placesOk) GS.places[p.kind] = (GS.places[p.kind] || 0) + 1;
+  function refreshDemand(hour) {
+    demandHour = hour; demandAt = clock;
+    const agg = new Map();
+    for (const o of Tr.distribute(placesOk, hour, { top: 3 })) {
+      const a = placesOk[o.from], b = placesOk[o.to];
+      if (a.j === b.j) continue;
+      const k = a.j * 100003 + b.j, it = agg.get(k);
+      if (it) it.q += o.q; else agg.set(k, { o: a.j, d: b.j, q: o.q, from: a, to: b, purpose: o.purpose });
+    }
+    game.setDemand([...agg.values()]);
+    GS.ods = game.ods.length; GS.origins = game.origins.length;
+    GS.byPurpose = {}; let tot = 0;
+    for (const od of game.ods) { GS.byPurpose[od.purpose] = +((GS.byPurpose[od.purpose] || 0) + od.q).toFixed(1); tot += od.q; }
+    GS.demand = Math.round(tot);
+  }
+  // the people whose routes pass near the camera: (od, route, link) weighted by Little's law (flow x time on the
+  // link inside the radius = how many are on it)
+  const inFrac = new Float32Array(KG.G.m), inStamp = new Int32Array(KG.G.m);
+  let tStamp = 0;
+  const tc = { x: Infinity, z: Infinity, at: -99, sweeps: -1, list: [], cum: [], total: 0 };
+  function linkInside(l) {
+    if (inStamp[l] === tStamp) return inFrac[l];
+    inStamp[l] = tStamp;
+    const o = l * 4;
+    let f = 0;
+    if (!(LB[o + 2] < cam.x - R || LB[o] > cam.x + R || LB[o + 3] < cam.z - R || LB[o + 1] > cam.z + R)) {
+      const L = KG.links[l]; let inn = 0;
+      for (const e of L.edges) { const [x, z] = mid(e); if ((x - cam.x) ** 2 + (z - cam.z) ** 2 < R * R) inn += net.len[e]; }
+      f = inn / (L.len || 1);
+    }
+    return (inFrac[l] = f);
+  }
+  function refreshTravel() {
+    tStamp++;
+    const list = [], cum = [];
+    let acc = 0;
+    for (const od of game.ods) for (const p of od.paths) {
+      if (p.f < 0.02) continue;
+      for (let li = 0; li < p.links.length; li++) {
+        const l = p.links[li], f = linkInside(l);
+        if (!f) continue;
+        acc += p.f * game.cost[l] * f / 60; list.push(od, p, li); cum.push(acc);
+      }
+    }
+    Object.assign(tc, { x: cam.x, z: cam.z, at: clock, sweeps: game.stats.sweeps, list, cum, total: acc });
+  }
+  // yields: a rolling minute of events
+  const ylog = [], ycount = { 'veh>ped': 0, 'ped>veh': 0, 'veh>veh': 0 };
+  const yieldEvent = k => { ylog.push(clock); ycount[k]++; };
 
   // ---- meshes
   const vmat = vehicleMaterial(), pmat = peopleMaterial();
@@ -545,8 +695,11 @@ export function buildLife({ data, heightAt, buildings, preset }) {
   };
 
   // ======================================================== people ===============================================
+  // Travellers follow a route of the equilibrium from a real origin to a real destination (and go in at its door);
+  // wanderers stroll, stand and chat as before. On roads people keep to a kerb; changing sides is a crossing and asks
+  // the giving-way game (life-yield.js) against the nearest vehicle.
   const R = T.radius, people = [];
-  for (let i = 0; i < T.people; i++) people.push({ alive: false, lead: -1, e: 0, dir: 1, s: 0, v: 1.2, lat: 0, stand: 0, chk: 0, phase: 0, look: [0, 0, 0, 0], look2: [0, 0, 0, 0], scale: 1, x: 0, z: 0, ux: 0, uz: -1 });
+  for (let i = 0; i < T.people; i++) people.push({ id: i, alive: false, lead: -1, e: 0, dir: 1, s: 0, v: 1.2, vf: 1, lat: 0, side: 1, latP: 0, kerb: 0, rel: 0, stand: 0, chk: 0, xchk: 0, phase: 0, look: [0, 0, 0, 0], look2: [0, 0, 0, 0], scale: 1, x: 0, z: 0, ux: 0, uz: -1, yaw: 0, trip: null, li: 0, link: -1, done: false, crossing: false, waited: 0, yielded: false, hold: false, group: 1 });
   let cand = { x: Infinity, z: Infinity, hour: -99, es: [], cum: [], total: 0 }, filled = false, lastCX = Infinity, lastCZ = Infinity;
   function refreshCand(hour) {
     const es = [], cum = [];
@@ -563,37 +716,76 @@ export function buildLife({ data, heightAt, buildings, preset }) {
   }
   const pickInt = n => Math.floor(rand() * n) % n;
   const pickOf = list => list[pickInt(list.length)];
-  function dress(p) {
-    const fem = rand() < 0.42;
+  // fem: true / false (a ladies' or men's hostel trip), undefined: 42 in 100
+  function dress(p, fem = rand() < 0.42) {
     p.look[0] = pickInt(SKIN.length); p.look[1] = pickInt(HAIR.length);
     p.look[2] = fem ? pickOf([0, 1, 4, 10, 11, 12, 13, 14, 15, 15, 13]) : pickOf([0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
     p.look[3] = fem ? pickOf([0, 1, 2, 6, 7]) : pickOf([0, 0, 1, 1, 2, 3, 4, 5]);
     p.look2[0] = pickInt(BAG.length); p.look2[1] = pickInt(SHOE.length); p.look2[2] = fem ? 1 : 0; p.look2[3] = rand() < 0.72 ? 1 : 0;
     p.scale = fem ? 0.92 + rand() * 0.06 : 0.97 + rand() * 0.07;
     p.v = 1.05 + rand() * 0.45; p.phase = rand() * 6.28;
+    p.latP = (rand() - 0.5) * 2; p.kerb = rand() * 0.5; p.waited = 0; p.crossing = false; p.yielded = false; p.hold = false; p.done = false; p.vf = 1; p.group = 1;
   }
+  const isRoad = e => net.kind[e] === C.KIND.road;
+  const latTarget = p => (isRoad(p.e) ? p.side * (net.w[p.e] / 2 + 0.35 + p.kerb) : p.latP * Math.min(net.w[p.e], 3) * 0.32);
   const posOfP = (p, out) => { const [x, z, ux, uz] = C.posOf(net, p); out.x = x + uz * p.lat; out.z = z - ux * p.lat; out.ux = ux; out.uz = uz; return out; };
   const tmpP = { x: 0, z: 0, ux: 0, uz: 0 };
-  function laneFor(e, side) {
-    const w = net.w[e];
-    return net.kind[e] === C.KIND.road ? side * (w / 2 + 0.35 + rand() * 0.5) : (rand() - 0.5) * Math.min(w, 3) * 0.7;
-  }
+  const okSpot = (x, z, ring) => {
+    const d = Math.hypot(x - cam.x, z - cam.z);
+    return d <= R && !(ring && d < R * 0.55 && inView(x, z, 1)) && !solid(x, z) && !nearRail(x, z, 5);
+  };
   function spawnPerson(i, ring, hour) {
     const p = people[i];
     if (!cand.total) return false;
     for (let t = 0; t < 10; t++) {
       const e = cand.es[C.weighted(cand.cum, rand() * cand.total)];
-      p.e = e; p.dir = rand() < 0.5 ? 1 : -1; p.s = rand() * net.len[e]; p.lat = laneFor(e, rand() < 0.5 ? -1 : 1);
+      p.e = e; p.dir = rand() < 0.5 ? 1 : -1; p.s = rand() * net.len[e]; p.side = rand() < 0.5 ? -1 : 1;
+      dress(p); p.lat = latTarget(p);
       posOfP(p, tmpP);
-      const d = Math.hypot(tmpP.x - cam.x, tmpP.z - cam.z);
-      if (d > R) continue;
-      if (ring && d < R * 0.55 && inView(tmpP.x, tmpP.z, 1)) continue;
-      if (solid(tmpP.x, tmpP.z) || nearRail(tmpP.x, tmpP.z, 5)) continue;
-      dress(p);
-      p.alive = true; p.lead = -1; p.chk = rand() * 0.5;
+      if (!okSpot(tmpP.x, tmpP.z, ring)) continue;
+      p.alive = true; p.lead = -1; p.chk = rand() * 0.5; p.trip = null; p.link = -1;
       // some stand and talk: more by the food courts in the evening
       const food = pull[e * 3 + 2], f = C.focus(hour).food;
-      p.stand = rand() < 0.08 + 0.18 * Math.min(1, food * f) ? 15 + rand() * 75 : 0;
+      p.stand = net.kind[e] !== C.KIND.cut && rand() < 0.1 + 0.2 * Math.min(1, food * f) ? 15 + rand() * 75 : 0; // not on a stitch (it may cross a road)
+      p.x = tmpP.x; p.z = tmpP.z; p.ux = tmpP.ux; p.uz = tmpP.uz;
+      return true;
+    }
+    return false;
+  }
+  // the kerb side a traveller wants on link li of its route: the side of the turn at the link's end
+  const edgeHead = (e, dir) => { const s = dir > 0 ? net.a[e] : net.b[e], t = dir > 0 ? net.b[e] : net.a[e], l = net.len[e] || 1; return [(net.x[t] - net.x[s]) / l, (net.z[t] - net.z[s]) / l]; };
+  function enterLink(p) {
+    const path = p.trip.path, l = path.links[p.li], L = KG.links[l];
+    p.link = l;
+    p.vf = Math.max(0.45, Math.min(1, KG.G.t0[l] / (game.cost[l] || 1))); // slower in a crowd (the BPR curve)
+    if (p.li + 1 < path.links.length) {
+      const fwd = L.a === path.nodes[p.li], le = fwd ? L.edges.length - 1 : 0, [ix, iz] = edgeHead(L.edges[le], fwd ? L.dirs[le] : -L.dirs[le]);
+      const N = KG.links[path.links[p.li + 1]], nf = N.a === path.nodes[p.li + 1], ne = nf ? 0 : N.edges.length - 1, [ox, oz] = edgeHead(N.edges[ne], nf ? N.dirs[ne] : -N.dirs[ne]);
+      const turn = ix * oz - iz * ox; // > 0: a right turn (+x east, +z south)
+      if (Math.abs(turn) > 0.35) p.side = turn > 0 ? -1 : 1; // + lat is the left of travel
+    } else {
+      // the last link: the kerb on the destination's side (its door may be across the road)
+      const to = p.trip.od.to, fwd = L.a === path.nodes[p.li], le = fwd ? L.edges.length - 1 : 0, e = L.edges[le];
+      const [ux, uz] = edgeHead(e, fwd ? L.dirs[le] : -L.dirs[le]), [mx, mz] = mid(e), c = (to.x - mx) * uz - (to.z - mz) * ux;
+      if (Math.abs(c) > 2) p.side = c > 0 ? 1 : -1;
+    }
+  }
+  function spawnTraveller(i, ring) {
+    const p = people[i];
+    if (!tc.total) return false;
+    for (let t = 0; t < 8; t++) {
+      const k = C.weighted(tc.cum, rand() * tc.total), od = tc.list[k * 3], path = tc.list[k * 3 + 1], li = tc.list[k * 3 + 2];
+      const L = KG.links[path.links[li]], fwd = L.a === path.nodes[li], off = rand() * L.len;
+      let ei = 0; while (ei < L.edges.length - 1 && L.cum[ei + 1] <= off) ei++;
+      const e = L.edges[ei], within = Math.min(net.len[e], off - L.cum[ei]), d0 = L.dirs[ei];
+      p.e = e; p.dir = fwd ? d0 : -d0; p.s = fwd ? within : net.len[e] - within;
+      const fem = od.from.lh || od.to.lh ? true : od.from.kind === 'hostel' || od.to.kind === 'hostel' ? false : undefined;
+      dress(p, fem);
+      p.trip = { od, path }; p.li = li; p.side = rand() < 0.5 ? -1 : 1;
+      enterLink(p); p.lat = latTarget(p);
+      posOfP(p, tmpP);
+      if (!okSpot(tmpP.x, tmpP.z, ring)) continue;
+      p.alive = true; p.lead = -1; p.chk = rand() * 0.5; p.stand = 0;
       p.x = tmpP.x; p.z = tmpP.z; p.ux = tmpP.ux; p.uz = tmpP.uz;
       return true;
     }
@@ -604,82 +796,178 @@ export function buildLife({ data, heightAt, buildings, preset }) {
     const L = people[i], n = rand() < 0.3 ? (rand() < 0.7 ? 1 : 2) : 0;
     let made = 0;
     for (let k = 0; k < n && free.length; k++) {
-      const j = free.pop(), p = people[j], side = net.kind[L.e] === C.KIND.road ? Math.sign(L.lat) || 1 : (k ? -1 : 1);
-      dress(p);
-      Object.assign(p, { alive: true, lead: i, e: L.e, dir: L.dir, s: L.s, v: L.v, stand: L.stand, lat: L.lat + side * (0.62 + k * 0.62), chk: 0 });
+      const j = free.pop(), p = people[j];
+      dress(p, L.look2[2] ? rand() < 0.85 : rand() < 0.15);
+      Object.assign(p, { alive: true, lead: i, e: L.e, dir: L.dir, s: L.s, v: L.v, stand: L.stand, rel: (k ? -1 : 1) * (0.62 + k * 0.3), chk: 0, trip: null });
+      p.lat = L.lat + p.rel;
       posOfP(p, tmpP);
       if (solid(tmpP.x, tmpP.z)) { p.alive = false; free.push(j); continue; }
       made++;
     }
+    L.group = 1 + made;
     return made;
   }
   const pickWalk = (node, from) => C.choose(net, node, from, rand, (e, cos) => (walk[e] ? busyW[e] * (0.3 + 0.35 * (1 + cos)) : 0));
+  // follow the route: at the link's end junction take the next link, inside a link the next edge of the chain
+  let curP = null;
+  const pickTrip = (node, from) => {
+    const p = curP, path = p.trip.path;
+    if (KG.jOf[node] >= 0 && KG.jOf[node] === path.nodes[p.li + 1]) {
+      if (++p.li >= path.links.length) return -2; // the destination's door
+      const L = KG.links[path.links[p.li]];
+      enterLink(p);
+      return L.a === KG.jOf[node] ? L.edges[0] : L.edges[L.edges.length - 1];
+    }
+    for (let k = net.start[node]; k < net.start[node + 1]; k++) { const f = net.adj[k]; if (f !== from && KG.linkOf[f] === p.link) return f; }
+    return -1;
+  };
   function kill(i) { people[i].alive = false; for (const p of people) if (p.lead === i) p.alive = false; }
 
+  // ---- crossing a road: Go or wait, against the vehicle that would reach the crossing line first
+  // people whose time a driver weighs (a bus driver counts some of the passengers; INFERRED)
+  const OCCUP = { bus: 8, shuttle: 4, car: 1.5, gcar: 1.5, auto: 1.8, rider: 1.1, grider: 1.2 }, MASS = { bus: 4, shuttle: 1.3, car: 1.2, gcar: 1.2, auto: 1, rider: 0.5, grider: 0.5 };
+  function mayCross(p, want) {
+    const w = net.w[p.e], cross = Math.abs(want - p.lat) / 1.1 + 0.5, rowP = zebra[p.e] ? 1 : 0;
+    let worst = null, eta = Infinity, al = 0;
+    for (const v of vehicles) {
+      if (!v.alive || Math.abs(v.x - p.x) > 45 || Math.abs(v.z - p.z) > 45) continue;
+      const dx = p.x - v.fx, dz = p.z - v.fz, along = dx * v.ux + dz * v.uz, across = Math.abs(-dx * v.uz + dz * v.ux);
+      if (along < -1 || along > 40 || across > w + 1.5) continue;
+      const t = Math.max(0, along) / Math.max(0.4, v.v);
+      if (t > cross + 2 || t >= eta) continue;
+      eta = t; worst = v; al = along;
+    }
+    if (!worst) return true;
+    const V = Y.vehPlayer({ id: 'v' + worst.id, n: OCCUP[worst.k] || 1, v: worst.v, dist: Math.max(0.1, al - 2.5), clear: cross + 1, waited: worst.waited, row: rowP ? 0 : 1, mass: MASS[worst.k] || 1 });
+    const P = Y.pedPlayer({ id: 'p' + p.id, n: p.group, waited: p.waited, row: rowP, cross, vehEta: eta, vehPass: (worst.half * 2 + 2) / Math.max(1, worst.v) });
+    if (Y.resolve(V, P).go === 'b') {
+      if (!(worst.stopAt && worst.stopAt.t > 0)) yieldEvent('veh>ped');
+      const a = Math.max(0, al);
+      worst.stopAt = { x: worst.fx + worst.ux * a, z: worst.fz + worst.uz * a, t: cross + 1.5 };
+      return true;
+    }
+    if (!p.yielded) { p.yielded = true; yieldEvent('ped>veh'); }
+    return false;
+  }
+
+  let tTarget = 0;
   function updatePeople(dt, hour) {
-    const target = Math.round(T.people * C.crowd(hour));
-    stats.target = target; stats.crowd = +C.crowd(hour).toFixed(2);
+    stats.crowd = +C.crowd(hour).toFixed(2);
     if (Math.abs(hour - busyHour) > 0.2 && Math.abs(hour - busyHour) < 23.8 || busyHour < -1) refreshBusy(hour);
     const jumped = Math.hypot(cam.x - lastCX, cam.z - lastCZ) > R * 0.5;
     lastCX = cam.x; lastCZ = cam.z;
     if (jumped) { for (const p of people) p.alive = false; filled = false; }
     if (!filled || Math.hypot(cam.x - cand.x, cam.z - cand.z) > 30 || Math.abs(hour - cand.hour) > 0.2) refreshCand(hour);
-    let alive = 0;
+    if (!filled || Math.hypot(cam.x - tc.x, cam.z - tc.z) > 30 || (clock - tc.at > 2 && game.stats.sweeps !== tc.sweeps) || clock - tc.at > 8) refreshTravel();
+    // how many: travellers by Little's law on the routes near the camera; wanderers (strollers, day scholars, people
+    // at the shops) by the hour, more where few routes pass so quiet corners keep some life; within the preset's cap
+    const crowd0 = T.people * C.crowd(hour), tRaw = Math.min(T.people * 0.85, Math.round(tc.total));
+    const wTarget = Math.round(Math.max(crowd0 * 0.28, (crowd0 - tRaw) * 0.6));
+    tTarget = Math.min(T.people - wTarget, tRaw);
+    const target = tTarget + wTarget;
+    stats.target = target;
+    let aliveT = 0, aliveW = 0;
     const free = [];
-    for (let i = 0; i < people.length; i++) if (people[i].alive) alive++; else free.push(i);
+    for (let i = 0; i < people.length; i++) { const p = people[i]; if (!p.alive) free.push(i); else if ((p.lead >= 0 ? people[p.lead] : p).trip) aliveT++; else aliveW++; }
     free.reverse();
-    if (alive < target) {
-      let budget = filled ? 6 : target;
-      while (alive < target && budget-- > 0 && free.length) {
-        const i = free.pop();
-        if (!spawnPerson(i, filled, hour)) { free.push(i); break; }
-        alive++;
-        alive += spawnFriends(i, free);
-      }
+    let budget = filled ? 6 : target;
+    while (budget-- > 0 && free.length && (aliveT < tTarget || aliveW < wTarget)) {
+      const i = free.pop(), trav = aliveT < tTarget && (aliveW >= wTarget || rand() < 0.7);
+      if (!(trav ? spawnTraveller(i, filled) : spawnPerson(i, filled, hour))) { free.push(i); if (trav) aliveT = tTarget; else aliveW = wTarget; continue; }
+      const f = 1 + spawnFriends(i, free);
+      if (trav) aliveT += f; else aliveW += f;
     }
     filled = true;
-    let excess = alive - target;
+    let exT = aliveT - tTarget, exW = aliveW - wTarget;
     // move leaders (friends follow)
     for (let i = 0; i < people.length; i++) {
       const p = people[i];
       if (!p.alive || p.lead >= 0) continue;
+      let fwd = 1;
+      p.hold = false;
+      // the kerb: drift to the wanted side; across a road only with the game's go-ahead
+      let want = latTarget(p);
+      const road = isRoad(p.e), w = net.w[p.e];
+      if (road && !p.crossing && Math.sign(want) !== Math.sign(p.lat) && Math.abs(p.lat) > w / 2 - 0.3) {
+        if ((p.xchk -= dt) <= 0) { p.xchk = 0.4; p.crossing = mayCross(p, want); }
+        if (!p.crossing) {
+          p.waited += dt; want = p.lat;
+          const end = p.dir > 0 ? net.b[p.e] : net.a[p.e];
+          p.hold = KG.jOf[end] >= 0 && net.len[p.e] - p.s < 2.5; // at the corner: stop and wait
+        }
+      }
+      if (p.crossing) { fwd = 0.55; p.hold = false; }
+      const dl = want - p.lat, lv = p.crossing ? 1.1 : 0.7, step = Math.max(-lv * dt, Math.min(lv * dt, dl));
+      p.lat += step;
+      if (p.crossing && Math.abs(want - p.lat) < 0.05) { p.crossing = false; p.waited = 0; p.yielded = false; }
       if (p.stand > 0) { p.stand -= dt; }
-      else { C.advance(net, p, p.v * dt, pickWalk); p.phase += dt * (p.v / 1.45) * 6.2832; }
+      else if (!p.hold) {
+        const ds = p.v * p.vf * fwd * dt;
+        if (p.trip) { curP = p; C.advance(net, p, ds, pickTrip); } else C.advance(net, p, ds, pickWalk);
+        p.phase += dt * (p.v * p.vf / 1.45) * 6.2832;
+      }
+      if (p.done) { kill(i); continue; } // in at the door
       posOfP(p, tmpP);
+      // facing: where it goes, turned toward the kerb it is crossing to
+      const mvx = tmpP.ux * fwd * p.v + tmpP.uz * step / Math.max(dt, 1e-3), mvz = tmpP.uz * fwd * p.v - tmpP.ux * step / Math.max(dt, 1e-3);
+      if (!p.hold && p.stand <= 0 && (mvx || mvz)) p.yaw = Math.atan2(-mvx, -mvz);
       p.x = tmpP.x; p.z = tmpP.z; p.ux = tmpP.ux; p.uz = tmpP.uz;
-      const d = Math.hypot(p.x - cam.x, p.z - cam.z);
-      if (d > R + 10 || (excess > 0 && (d > R * 0.6 || !inView(p.x, p.z, 2)))) { kill(i); excess--; continue; }
+      const d = Math.hypot(p.x - cam.x, p.z - cam.z), ex = p.trip ? exT : exW;
+      if (d > R + 10 || (ex > 0 && (d > R * 0.6 || !inView(p.x, p.z, 2)))) { kill(i); if (p.trip) exT -= p.group; else exW -= p.group; continue; }
       if ((p.chk -= dt) <= 0) {
         p.chk = 0.4 + rand() * 0.3;
-        if (solid(p.x, p.z)) { if (Math.abs(p.lat) > 0.4) p.lat *= 0.5; else { p.dir = -p.dir; p.s = net.len[p.e] - p.s; } }
+        if (solid(p.x, p.z)) { if (Math.abs(p.lat) > 0.4) p.lat *= 0.5; else if (!p.trip) { p.dir = -p.dir; p.s = net.len[p.e] - p.s; } }
       }
     }
     for (const p of people) {
       if (!p.alive || p.lead < 0) continue;
       const L = people[p.lead];
       if (!L.alive) { p.alive = false; continue; }
-      p.e = L.e; p.dir = L.dir; p.s = L.s; p.stand = L.stand;
-      if (p.stand <= 0) p.phase += dt * (L.v / 1.45) * 6.2832;
+      p.e = L.e; p.dir = L.dir; p.s = L.s; p.stand = L.stand; p.hold = L.hold; p.yaw = L.yaw;
+      p.lat = L.lat + (isRoad(L.e) ? Math.abs(p.rel) * (Math.sign(L.lat) || 1) : p.rel);
+      if (p.stand <= 0 && !p.hold) p.phase += dt * (L.v * L.vf / 1.45) * 6.2832;
       posOfP(p, tmpP);
       p.x = tmpP.x; p.z = tmpP.z; p.ux = tmpP.ux; p.uz = tmpP.uz;
-      if ((p.chk -= dt) <= 0) { p.chk = 0.5; if (solid(p.x, p.z)) p.lat = L.lat; }
+      if ((p.chk -= dt) <= 0) { p.chk = 0.5; if (solid(p.x, p.z)) p.rel *= 0.5; }
     }
     // pack the instances: near LOD within T.lod, far LOD beyond
     M.near.n = M.far.n = 0;
-    let n = 0;
+    let n = 0, nt = 0, waiting = 0, crossing = 0;
     for (const p of people) {
       if (!p.alive) continue;
       n++;
-      if (!inView(p.x, p.z, 1.5)) continue;
+      const L = p.lead >= 0 ? people[p.lead] : p;
+      if (L.trip) nt++;
+      if (L.crossing) crossing++; else if (L.hold) waiting++;
+      if (!inView(p.x, p.z, 1.5) || (subway[p.e] && nearRail(p.x, p.z, 5))) continue; // under the railway
       const d = Math.hypot(p.x - cam.x, p.z - cam.z), m = d < T.lod ? M.near : M.far;
       // standing people face across the path (talking), walkers face where they go
-      const yaw = p.stand > 0 ? Math.atan2(-p.uz, p.ux) * (p.lat > 0 ? 1 : -1) : Math.atan2(-p.ux, -p.uz);
+      const yaw = p.stand > 0 ? Math.atan2(-p.uz, p.ux) * (p.lat > 0 ? 1 : -1) : p.yaw;
       const i = put(m, p.x, heightAt(p.x, p.z), p.z, yaw, 0, p.scale);
       m.bufs.aLook.array.set(p.look, i * 4); m.bufs.aLook2.array.set(p.look2, i * 4);
-      m.bufs.aAnim.array[i * 2] = p.phase; m.bufs.aAnim.array[i * 2 + 1] = p.stand > 0 ? 0 : 1;
+      m.bufs.aAnim.array[i * 2] = p.phase; m.bufs.aAnim.array[i * 2 + 1] = p.stand > 0 || p.hold ? 0 : 1;
     }
     flush(M.near); flush(M.far);
     stats.people = n; stats.near = M.near.n; stats.far = M.far.n;
+    stats.travellers = nt; stats.wanderers = n - nt; stats.crossing = crossing; stats.waitingToCross = waiting;
+  }
+
+  // a grid of people by 8 m cell (rebuilt every frame) so vehicles can brake for anyone in their lane
+  const PH = 8, HB = 4096, hHead = new Int32Array(HB), hNext = new Int32Array(T.people);
+  const hk = (x, z) => ((Math.floor(x / PH) * 73856093) ^ (Math.floor(z / PH) * 19349663)) & (HB - 1);
+  function hashPeople() {
+    hHead.fill(-1);
+    for (let i = 0; i < people.length; i++) { const p = people[i]; if (!p.alive) continue; const k = hk(p.x, p.z); hNext[i] = hHead[k]; hHead[k] = i; }
+  }
+  function pedBrake(v) {
+    let vt = Infinity;
+    for (let t = 0; t <= 22; t += 11) for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
+      for (let i = hHead[hk(v.fx + v.ux * t + a * PH, v.fz + v.uz * t + b * PH)]; i >= 0; i = hNext[i]) {
+        const p = people[i];
+        vt = Math.min(vt, C.brake(v.fx, v.fz, v.ux, v.uz, v.hw, p.x, p.z, 0.3, { gap: 2.2, pad: 0.15 }));
+      }
+    }
+    return vt;
   }
 
   // ======================================================== vehicles =============================================
@@ -693,7 +981,7 @@ export function buildLife({ data, heightAt, buildings, preset }) {
     grider: { mesh: 'rider', mask: gateRoad, sub: 'gate', len: 1.8, w: 0.7, v: 8.5, max: T.grider, fleet: 'gate' },
   };
   const vehicles = [];
-  for (const [k, K] of Object.entries(VK)) for (let i = 0; i < K.max; i++) vehicles.push({ k, K, alive: false, route: null, d: 0, v: 0, lane: 0, col: new THREE.Color(), col2: new THREE.Color(1, 1, 1), kind: 0, dwell: 0, cool: 0, x: 0, z: 0, y: 0, yaw: 0, pitch: 0, ux: 0, uz: -1, fx: 0, fz: 0, rx: 0, rz: 0, half: K.len / 2, hw: K.w / 2 });
+  for (const [k, K] of Object.entries(VK)) for (let i = 0; i < K.max; i++) vehicles.push({ id: vehicles.length, waited: 0, stopAt: null, jstop: Infinity, jyield: -1, k, K, alive: false, route: null, d: 0, v: 0, lane: 0, col: new THREE.Color(), col2: new THREE.Color(1, 1, 1), kind: 0, dwell: 0, cool: 0, x: 0, z: 0, y: 0, yaw: 0, pitch: 0, ux: 0, uz: -1, fx: 0, fz: 0, rx: 0, rz: 0, half: K.len / 2, hw: K.w / 2 });
   // bus and cab stops: the loop edge nearest each academic block and hostel (within 60 m), 80 m apart at least
   const stops = [];
   for (const p of pois) {
@@ -753,7 +1041,7 @@ export function buildLife({ data, heightAt, buildings, preset }) {
       if (ring && dist < T.vehR * 0.45 && inView(pose.x, pose.z, veh.half)) continue;
       if (player.on && Math.hypot(pose.x - player.x, pose.z - player.z) < 25) continue;
       if (vehicles.some(o => o.alive && Math.hypot(o.x - pose.x, o.z - pose.z) < 14)) continue;
-      Object.assign(veh, { alive: true, route: r, d, v: K.v * 0.6, dwell: 0, cool: rand() * 30 });
+      Object.assign(veh, { alive: true, route: r, d, v: K.v * 0.6, dwell: 0, cool: rand() * 30, waited: 0, stopAt: null, jstop: Infinity, jyield: -1 });
       Object.assign(veh, { x: pose.x, z: pose.z, ux: pose.ux, uz: pose.uz, yaw: pose.yaw, fx: pose.fx, fz: pose.fz, rx: pose.rx, rz: pose.rz });
       return true;
     }
@@ -761,6 +1049,61 @@ export function buildLife({ data, heightAt, buildings, preset }) {
   }
   const player = { on: false, x: 0, z: 0 };
   let vFilled = false;
+
+  // ---- junctions: one go-ahead at a time (life-yield.js junctionOrder: pairwise games in arrival order, give way to
+  // the main road and to the right, impatience); a holder that has not moved for 8 s loses it (no deadlock)
+  const vjun = new Uint8Array(net.n);
+  { const dg = new Int32Array(net.n); for (let e = 0; e < net.m; e++) if (coreCampus[e] || gateRoad[e]) { dg[net.a[e]]++; dg[net.b[e]]++; } for (let v = 0; v < net.n; v++) vjun[v] = dg[v] >= 3 ? 1 : 0; }
+  const juncs = new Map(), jreq = new Map();
+  const jgame = (a, b) => { const r = Y.rowBetween(a, b); return Y.resolve({ ...a, row: r > 0 ? 1 : 0 }, { ...b, row: r < 0 ? 1 : 0 }); };
+  function junctionPass(dt) {
+    for (const l of jreq.values()) l.length = 0;
+    for (const v of vehicles) {
+      v.jstop = Infinity;
+      if (!v.alive) continue;
+      const r = v.route;
+      for (let i = 1; i < r.ns.length; i++) {
+        const dist = r.cum[i] - (v.d + v.half);
+        if (dist < -v.half * 2 - 1.5) continue; // passed it
+        if (dist > 25) break;
+        if (!vjun[r.ns[i]]) continue;
+        let l = jreq.get(r.ns[i]); if (!l) jreq.set(r.ns[i], l = []);
+        l.push({ v, dist, inE: r.es[i - 1], outE: i < r.es.length ? r.es[i] : -1, node: r.ns[i] });
+        break;
+      }
+    }
+    for (const [node, list] of jreq) {
+      let J = juncs.get(node);
+      if (!list.length) { if (J) J.holder = null; continue; }
+      if (!J) juncs.set(node, J = { holder: null, still: 0 });
+      if (J.holder && (!J.holder.alive || !list.some(q => q.v === J.holder))) J.holder = null;
+      if (J.holder) { J.still = J.holder.v < 0.2 ? J.still + dt : 0; if (J.still > 8) { J.holder = null; J.still = 0; } }
+      const heads = new Map();
+      for (const q of list) { const h = heads.get(q.inE); if (!h || q.dist < h.dist) heads.set(q.inE, q); }
+      const H = [...heads.values()].filter(q => q.dist < 10 || q.dist / Math.max(0.5, q.v.v) < 6);
+      if (!J.holder) {
+        const inside = list.find(q => q.dist <= 0.5);
+        if (inside) J.holder = inside.v;
+        else if (H.length === 1) J.holder = H[0].v;
+        else if (H.length > 1) {
+          const players = H.map(q => ({ ...Y.vehPlayer({ id: 'v' + q.v.id, n: OCCUP[q.v.k] || 1, v: q.v.v, dist: Math.max(0.1, q.dist - 3), clear: 3, waited: q.v.waited, mass: MASS[q.v.k] || 1, eta: q.dist / Math.max(0.5, q.v.v) }), ux: q.v.ux, uz: q.v.uz, w: net.w[q.inE] }));
+          J.holder = H[Y.junctionOrder(players, jgame)].v; J.still = 0;
+        }
+      }
+      const hq = list.find(q => q.v === J.holder);
+      if (!hq) continue;
+      for (const q of H) {
+        if (q.v === J.holder || q.inE === hq.inE) continue;
+        // opposite approaches that both go straight or turn left (India keeps left) don't cross
+        if (q.v.ux * hq.v.ux + q.v.uz * hq.v.uz < -0.7) {
+          const rt = w => { if (w.outE < 0) return false; const [ox, oz] = C.edgeDir(net, w.outE, node); return w.v.ux * oz - w.v.uz * ox > 0.35; };
+          if (!rt(q) && !rt(hq)) continue;
+        }
+        q.v.jstop = q.dist - Math.max(2.5, net.w[hq.inE] / 2 + 1.2);
+        if (q.v.jyield !== node) { q.v.jyield = node; yieldEvent('veh>veh'); }
+      }
+    }
+  }
   function updateVehicles(dt, hour, jumped) {
     fleet = C.fleet(hour);
     fleet.rider = Math.max(fleet.cycle, fleet.scooter);
@@ -775,6 +1118,7 @@ export function buildLife({ data, heightAt, buildings, preset }) {
       if (spawnVehicle(v, vFilled)) { have[v.k] = (have[v.k] || 0) + 1; budget--; }
     }
     vFilled = true;
+    junctionPass(dt);
     for (const v of vehicles) {
       if (!v.alive) continue;
       const K = v.K, r = v.route;
@@ -791,12 +1135,18 @@ export function buildLife({ data, heightAt, buildings, preset }) {
         for (const s of stops) if (Math.abs(s[0] - v.x) < 7 && Math.abs(s[1] - v.z) < 7) { v.dwell = v.k === 'bus' ? 12 : 6; v.cool = 60; break; }
       }
       if (player.on) vt = Math.min(vt, C.brake(v.fx, v.fz, v.ux, v.uz, v.hw, player.x, player.z, 0.45));
+      // people in the lane ahead, students it gave way to, and the stop line of a junction it must give way at
+      vt = Math.min(vt, pedBrake(v));
+      if (v.stopAt) { if ((v.stopAt.t -= dt) > 0) vt = Math.min(vt, C.brake(v.fx, v.fz, v.ux, v.uz, v.hw, v.stopAt.x, v.stopAt.z, 0.3, { gap: 2.5, look: 45 })); else v.stopAt = null; }
+      if (v.jstop < Infinity) vt = Math.min(vt, Math.max(0, (v.jstop - 0.3) * 0.7));
+      else v.jyield = -1;
       for (const o of vehicles) {
         if (o === v || !o.alive || Math.abs(o.x - v.x) > 30 || Math.abs(o.z - v.z) > 30 || o.ux * v.ux + o.uz * v.uz < 0.2) continue;
         vt = Math.min(vt, C.brake(v.fx, v.fz, v.ux, v.uz, v.hw, o.rx, o.rz, 0.3, { gap: 2.2 }));
       }
       v.v += Math.max(-7 * dt, Math.min(1.8 * dt, vt - v.v));
       if (v.v < 0) v.v = 0;
+      if (v.v < 0.5 && vt < 0.5 && v.dwell <= 0) v.waited += dt; else if (v.v > 2) v.waited = 0; // impatience
       v.d += v.v * dt;
       if (!C.routeExtend(net, r, v.d + v.half + 30, picks[K.mesh + K.sub])) {
         // the end of a branch (or the world's edge on the gate road): pull up there; recycle once out of sight
@@ -902,16 +1252,36 @@ export function buildLife({ data, heightAt, buildings, preset }) {
   const WHITE = new THREE.Color(1, 1, 1);
 
   // ======================================================== frame ================================================
-  let firstFrame = true;
+  let firstFrame = true, lastSweep = -1;
+  const gapHist = [];
+  let lastCam = null, lastHour = 12;
   function update(camera, dt = 1 / 60, hour) {
+    lastCam = camera; lastHour = hour;
     dt = Math.min(Math.max(dt, 0), 0.1);
     if (!Number.isFinite(hour)) hour = U.uNight.value > 0.5 ? 22 : 12;
     if (firstFrame) camera.layers.enable(1);
     viewFrom(camera);
     const jumped = firstFrame || Math.hypot(cam.x - lastCX, cam.z - lastCZ) > R * 0.5;
     firstFrame = false;
+    clock += dt;
+    const t0 = performance.now();
+    // the route game: demand by the hour (every 2.4 game minutes, at most every 1.5 s), a few origins a frame
+    if ((Math.abs(hour - demandHour) > 0.04 && clock - demandAt > 1.5) || demandHour < -1) refreshDemand(hour);
+    credit = Math.min(T.perFrame, credit + dt * game.origins.length / T.sweep);
+    while (credit >= 1) { game.step(1); credit--; }
+    const t1 = performance.now();
     updatePeople(dt, hour);
+    hashPeople();
+    const t2 = performance.now();
     updateVehicles(dt, hour, jumped);
+    const t3 = performance.now();
+    while (ylog.length && ylog[0] < clock - 60) ylog.shift();
+    const ema = (a, b) => +(a * 0.95 + b * 0.05).toFixed(3);
+    stats.cpu = { game: ema(stats.cpu?.game || 0, t1 - t0), people: ema(stats.cpu?.people || 0, t2 - t1), vehicles: ema(stats.cpu?.vehicles || 0, t3 - t2) };
+    stats.gap = +game.stats.gap.toFixed(4);
+    stats.yieldsPerMin = Math.round(ylog.length * 60 / Math.min(60, Math.max(clock, 30)));
+    if (game.stats.sweeps !== lastSweep) { lastSweep = game.stats.sweeps; gapHist.push(stats.gap); if (gapHist.length > 8) gapHist.shift(); }
+    stats.game = { ...GS, sweeps: game.stats.sweeps, gap: stats.gap, gapHistory: gapHist.slice(), expected: +tc.total.toFixed(1), travellerTarget: tTarget, yields: { ...ycount }, yieldsPerMin: stats.yieldsPerMin };
     if (jumped || Math.hypot(cam.x - pk.x, cam.z - pk.z) > 12 || cam.fx * pk.fx + cam.fz * pk.fz < 0.95 || Math.abs(hour - pk.hour) > 0.1) repickParked(hour);
     // moving vehicles, then parked cars and the auto stand on the same meshes
     for (const k of ['bus', 'shuttle', 'auto', 'car', 'rider']) M[k].n = 0;
@@ -957,5 +1327,14 @@ export function buildLife({ data, heightAt, buildings, preset }) {
   // debug: where the nearest vehicles of a kind are (for screenshots and bot tests)
   Object.defineProperty(stats, 'find', { enumerable: false, value: (k = 'bus') => k === 'people' ? people.filter(p => p.alive && p.stand <= 0).map(p => ({ x: +p.x.toFixed(1), z: +p.z.toFixed(1), ux: +p.ux.toFixed(2), uz: +p.uz.toFixed(2), dist: Math.round(Math.hypot(p.x - cam.x, p.z - cam.z)) })).sort((a, b) => a.dist - b.dist) : vehicles.filter(v => v.alive && v.k === k).map(v => ({ x: +v.x.toFixed(1), z: +v.z.toFixed(1), yaw: +v.yaw.toFixed(2), v: +v.v.toFixed(1), dist: Math.round(Math.hypot(v.x - cam.x, v.z - cam.z)) })).sort((a, b) => a.dist - b.dist) });
   Object.defineProperty(stats, 'slots', { enumerable: false, value: slots });
+  // debug: where students are crossing or waiting at a kerb, the busiest links of the equilibrium
+  Object.defineProperty(stats, 'crossings', { enumerable: false, value: () => people.filter(p => p.alive && p.lead < 0 && (p.crossing || p.hold)).map(p => ({ x: +p.x.toFixed(1), z: +p.z.toFixed(1), crossing: p.crossing, dist: Math.round(Math.hypot(p.x - cam.x, p.z - cam.z)) })).sort((a, b) => a.dist - b.dist) });
+  Object.defineProperty(stats, 'busiest', { enumerable: false, value: (n = 5) => [...game.flow.keys()].sort((a, b) => game.flow[b] - game.flow[a]).slice(0, n).map(l => { const L = KG.links[l], [x, z] = mid(L.edges[L.edges.length >> 1]); return { x: Math.round(x), z: Math.round(z), flow: Math.round(game.flow[l]), slow: +(game.cost[l] / KG.G.t0[l]).toFixed(2) }; }) });
+  Object.defineProperty(stats, 'places', { enumerable: false, value: placesOk });
+  // debug: vehicles standing for students (given way to a crossing, or someone in the lane ahead)
+  Object.defineProperty(stats, 'stopped', { enumerable: false, value: () => vehicles.filter(v => v.alive && v.v < 1 && ((v.stopAt && v.stopAt.t > 0) || pedBrake(v) < 1.5)).map(v => ({ k: v.k, x: +v.x.toFixed(1), z: +v.z.toFixed(1), ux: +v.ux.toFixed(2), uz: +v.uz.toFixed(2), gaveWay: !!(v.stopAt && v.stopAt.t > 0), dist: Math.round(Math.hypot(v.x - cam.x, v.z - cam.z)) })).sort((a, b) => a.dist - b.dist) });
+  // debug: run the simulation for `sec` seconds without drawing (for screenshots); until(stats) stops it early
+  Object.defineProperty(stats, 'sim', { enumerable: false, value: (sec = 10, until = null) => { for (let t = 0; t < sec; t += 1 / 30) { update(lastCam, 1 / 30, lastHour); if (until && until(stats)) return +t.toFixed(1); } return sec; } });
+  Object.defineProperty(stats, 'placeDebug', { enumerable: false, value: () => tplaces.map(p => { let bd = 1e9, bp = -1; for (const e of grid.near(p.x, p.z, 150)) { if (!walk[e]) continue; const [x, z] = mid(e); const d = p.ring ? ringD(p.ring, x, z) : Math.hypot(x - p.x, z - p.z); if (d < bd) { bd = d; bp = walkPieces.comp[e]; } } return [p.kind, p.name.slice(0, 18), Math.round(p.x), Math.round(p.z), p.j, Math.round(bd), bp, bp >= 0 ? Math.round(walkPieces.sizes[bp]) : 0]; }) });
   return { group, update, collide, stats };
 }

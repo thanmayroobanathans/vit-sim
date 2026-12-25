@@ -118,3 +118,136 @@ test('campus data: walk network, vehicle loops and the gate road exist', () => {
   let drive = 0; for (let e = 0; e < net.m; e++) if (big.mask[e]) drive += net.len[e];
   assert.ok(drive > 9000, `campus roads in big pieces ${Math.round(drive)} m`);
 });
+
+// ---- game theory: congestion game (life-game.js), trips (life-trips.js), giving way (life-yield.js) ---------------
+import * as Gm from '../src/life-game.js';
+import * as Tr from '../src/life-trips.js';
+import * as Y from '../src/life-yield.js';
+
+const solve = (G, ods, sweeps = 60) => { const A = Gm.assignment(G); A.setDemand(ods); for (let i = 0; i < sweeps; i++) A.step(A.origins.length); return A; };
+const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg}: ${a} vs ${b}`);
+
+test('equilibrium: Braess network gives the textbook split, and the paradox', () => {
+  // s 0, A 1, B 2, t 3: s-A x/100, A-t 45, s-B 45, B-t x/100; 4000 drivers
+  const L = [{ a: 0, b: 1, t0: 0, t1: 1, cap: 100, beta: 1 }, { a: 1, b: 3, t0: 45, t1: 0 }, { a: 0, b: 2, t0: 45, t1: 0 }, { a: 2, b: 3, t0: 0, t1: 1, cap: 100, beta: 1 }];
+  const A = solve(Gm.graph(4, L), [{ o: 0, d: 3, q: 4000 }]);
+  near(A.flow[0], 2000, 1, 'half go by A'); near(A.flow[2], 2000, 1, 'half by B');
+  near(A.ods[0].best, 65, 0.05, 'each trip 65');
+  assert.ok(A.evaluate() < 1e-4, `relative gap ${A.evaluate()}`);
+  // add a free link A-B: everyone takes s-A-B-t and the trip gets longer (80): Braess's paradox
+  const B = solve(Gm.graph(4, [...L, { a: 1, b: 2, t0: 0, t1: 0 }]), [{ o: 0, d: 3, q: 4000 }]);
+  near(B.flow[4], 4000, 1, 'all over the bridge'); near(B.ods[0].best, 80, 0.05, 'each trip 80');
+  assert.ok(B.evaluate() < 1e-4);
+});
+
+test('equilibrium: Pigou and an interior split; the gap falls sweep by sweep', () => {
+  // Pigou: a fixed road (cost 1) and a congestible one (cost x); 1 unit of traffic: all take the congestible one
+  const P = solve(Gm.graph(2, [{ a: 0, b: 1, t0: 1, t1: 0 }, { a: 0, b: 1, t0: 0, t1: 1, cap: 1, beta: 1 }]), [{ o: 0, d: 1, q: 1 }]);
+  near(P.flow[1], 1, 1e-3, 'Pigou: all on the variable link'); near(P.total(), 1, 1e-3, 'total cost 1 (the optimum is 3/4)');
+  // c1 = 2x, c2 = 1 + x: equal costs at x1 = 2/3
+  const S = solve(Gm.graph(2, [{ a: 0, b: 1, t0: 0, t1: 2, cap: 1, beta: 1 }, { a: 0, b: 1, t0: 1, t1: 1, cap: 1, beta: 1 }]), [{ o: 0, d: 1, q: 1 }]);
+  near(S.flow[0], 2 / 3, 1e-3, 'two thirds on route 1');
+  // a 6 x 6 grid of BPR walkways, many pairs: the amortised sweeps cut the gap
+  const n = 6, links = [], id = (i, j) => i * n + j;
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+    if (i + 1 < n) links.push({ a: id(i, j), b: id(i + 1, j), t0: 30 + ((i * 7 + j * 3) % 5) * 4, cap: 40 });
+    if (j + 1 < n) links.push({ a: id(i, j), b: id(i, j + 1), t0: 30 + ((i * 5 + j * 11) % 5) * 4, cap: 40 });
+  }
+  const G = Gm.graph(n * n, links), A = Gm.assignment(G);
+  A.setDemand([{ o: 0, d: 35, q: 48 }, { o: 5, d: 30, q: 36 }, { o: 30, d: 5, q: 24 }, { o: 12, d: 23, q: 32 }, { o: 2, d: 33, q: 28 }]);
+  A.step(A.origins.length); const g1 = A.evaluate();
+  for (let k = 0; k < 40; k++) A.step(2); // two origins a call: amortised
+  const g2 = A.evaluate();
+  assert.ok(g1 > 0.1 && g2 < 0.01 && g2 < g1 * 0.05, `gap ${g1.toFixed(3)} -> ${g2.toFixed(4)}`);
+  assert.ok(A.stats.sweeps >= 15 && A.stats.gap < 0.02, `the sweep gap is reported (${A.stats.gap})`);
+  for (const od of A.ods) for (const p of od.paths) if (p.f > od.q * 0.02) assert.ok(p.c <= od.best * 1.05, 'used routes cost about the same');
+  // demand changes keep the route sets and stay consistent
+  A.setDemand([{ o: 0, d: 35, q: 60 }, { o: 12, d: 23, q: 160 }]);
+  let sum = 0; for (const od of A.ods) for (const p of od.paths) sum += p.f;
+  near(sum, 220, 1e-6, 'route flows follow the new demand');
+});
+
+test('contract: chains of short edges become links between junctions and doors', () => {
+  const net = C.buildNet([{ k: 'path', w: 2.4, p: [0, 0, 20, 0, 40, 0] }, { k: 'path', w: 2.4, p: [20, 0, 20, 30] }], { step: 5 });
+  const door = [...Array(net.n).keys()].find(v => net.x[v] === 40);
+  const K = Gm.contract(net, () => true, v => v === door);
+  assert.equal(K.G.n, 4, 'three ends and the T junction');
+  assert.equal(K.G.m, 3);
+  for (const l of K.links) { let s = 0; for (const e of l.edges) s += net.len[e]; near(s, l.len, 1e-9, 'link length'); }
+  assert.ok([...K.linkOf].every(l => l >= 0), 'every edge belongs to a link');
+});
+
+test('trips follow the hour', () => {
+  const top = h => { const ps = Tr.purposes(h); return ps.sort((a, b) => b.rate - a.rate)[0]; };
+  assert.equal(`${top(7.75).from}>${top(7.75).to}`, 'hostel>acad', 'to class in the morning');
+  assert.equal(`${top(8.9).from}>${top(8.9).to}`, 'acad>acad', 'between classes at 8:50');
+  const at = (h, k) => (Tr.purposes(h).find(p => `${p.from}>${p.to}` === k) || { rate: 0 }).rate;
+  assert.ok(at(8.9, 'acad>acad') > 5 * at(8.4, 'acad>acad'), 'the class-change wave');
+  assert.ok(Tr.classChange(8.9) > 0.8 && Tr.classChange(8.4) < 0.05);
+  assert.ok(at(13.45, 'acad>food') > at(10.2, 'acad>food') * 4, 'the lunch rush');
+  assert.ok(at(18.6, 'acad>hostel') > at(11, 'acad>hostel'), 'home in the evening');
+  assert.ok(at(17.8, 'hostel>ground') > 0 && at(19, 'hostel>library') > 0, 'grounds and library in the evening');
+  assert.equal(`${top(23).to}`, 'hostel', 'back to the hostels at night');
+  const total = h => Tr.purposes(h).reduce((s, p) => s + p.rate, 0);
+  assert.ok(total(3) < 0.2 * total(23) && total(3) < 0.02 * total(8.9), 'almost nobody at 3 am');
+  const places = [{ kind: 'hostel', x: 0, z: 0, size: 1000 }, { kind: 'acad', x: 300, z: 0, size: 800 }, { kind: 'acad', x: 0, z: 900, size: 800 }, { kind: 'food', x: 100, z: 0, size: 50 }];
+  const ods = Tr.distribute(places, 7.8);
+  assert.ok(ods.length && ods.every(o => o.from === 0), 'morning: from the hostel');
+  assert.ok(ods.find(o => o.to === 1).q > ods.find(o => o.to === 2).q, 'the nearer block draws more (gravity)');
+});
+
+test('giving way: one player goes, deterministic, right of way, speed and crowds matter', () => {
+  const veh = o => Y.vehPlayer({ id: 'v', n: 1.5, v: 4, dist: 12, clear: 5, ...o }), ped = o => Y.pedPlayer({ id: 'p', n: 1, cross: 5, vehEta: 3, vehPass: 1, ...o });
+  // at a zebra pedestrians have the right of way; a vehicle that can stop gives way
+  assert.equal(Y.resolve(veh({ row: 0 }), ped({ row: 1 })).go, 'b');
+  // a vehicle too fast to stop goes, zebra or not
+  assert.equal(Y.resolve(veh({ v: 12, dist: 6 }), ped({ row: 1 })).go, 'a');
+  // no zebra: a lone student waits for a car, a crowd of twelve walks and the car waits
+  assert.equal(Y.resolve(veh({ row: 1 }), ped({ n: 1 })).go, 'a');
+  assert.equal(Y.resolve(veh({ row: 1 }), ped({ n: 12 })).go, 'b');
+  // a full bus (40 aboard) keeps going for a small group
+  assert.equal(Y.resolve(veh({ row: 1, n: 40, mass: 4 }), ped({ n: 4 })).go, 'a');
+  // fuzz: always exactly one goer, the same answer every time, the same answer with the players swapped
+  let r = 7; const rnd = () => ((r = (r * 1103515245 + 12345) % 2147483648) / 2147483648);
+  for (let i = 0; i < 2000; i++) {
+    const a = Y.vehPlayer({ id: 'a' + i, n: 1 + rnd() * 30, v: rnd() * 12, dist: rnd() * 25, clear: rnd() * 8, waited: rnd() * 20, row: rnd() < 0.5 ? 1 : 0, mass: 1 + rnd() * 3 });
+    const b = rnd() < 0.5 ? Y.pedPlayer({ id: 'b' + i, n: 1 + Math.floor(rnd() * 15), waited: rnd() * 20, row: a.row ? 0 : rnd() < 0.5 ? 1 : 0, vehEta: rnd() * 6 })
+      : Y.vehPlayer({ id: 'b' + i, n: 1 + rnd() * 30, v: rnd() * 12, dist: rnd() * 25, clear: rnd() * 8, waited: rnd() * 20, row: a.row ? 0 : 1 });
+    const x = Y.resolve(a, b), y = Y.resolve(a, b), z = Y.resolve(b, a);
+    assert.ok(x.go === 'a' || x.go === 'b'); assert.equal(x.go, y.go);
+    assert.equal(z.go, x.go === 'a' ? 'b' : 'a', `symmetric ${JSON.stringify([a, b])}`);
+    assert.ok(!x.ne.includes('none') && !x.ne.includes('both'), 'never both wait or both go');
+  }
+  // exact tie: identical players, the earlier arrival, then the lower id
+  assert.equal(Y.resolve({ id: 'x', n: 1, wait: 3, eta: 2 }, { id: 'y', n: 1, wait: 3, eta: 1 }).go, 'b');
+  assert.equal(Y.resolve({ id: 'x', n: 1, wait: 3, eta: 1 }, { id: 'y', n: 1, wait: 3, eta: 1 }).why, 'id');
+});
+
+test('giving way: no starvation at a busy crossing, no deadlock at a four-way junction', () => {
+  // students keep arriving in ones and twos at a road with no zebra while a car waits: impatience gets it through
+  let waited = 0, t = 0, passed = false;
+  while (t < 120 && !passed) {
+    const g = Y.resolve(Y.vehPlayer({ id: 'car', n: 1.5, v: 0, dist: 3, clear: 5, waited, row: 1 }), Y.pedPlayer({ id: 'p' + t, n: 1 + (t % 2), waited: 1, cross: 5, vehEta: 2, vehPass: 1 }));
+    if (g.go === 'a') passed = true; else { waited += 0.5; t += 0.5; }
+  }
+  assert.ok(passed && t < 60, `the car goes after ${t} s`);
+  // four identical cars at a four-way junction (give way to the right alone would deadlock): one at a time, all pass
+  const dirs = [[0, -1], [-1, 0], [0, 1], [1, 0]];
+  let left = dirs.map((d, i) => ({ id: 'c' + i, n: 1.5, wait: 4, waited: 0, eta: 2, ux: d[0], uz: d[1], w: 7, row: 0 }));
+  const order = [];
+  for (let round = 0; round < 8 && left.length; round++) {
+    const w = Y.junctionOrder(left);
+    assert.ok(w >= 0);
+    order.push(left[w].id); left = left.filter((_, i) => i !== w).map(p => ({ ...p, waited: p.waited + 3 }));
+  }
+  assert.equal(order.length, 4, `all four pass: ${order}`);
+  assert.deepEqual(order, (() => { let l = dirs.map((d, i) => ({ id: 'c' + i, n: 1.5, wait: 4, waited: 0, eta: 2, ux: d[0], uz: d[1], w: 7, row: 0 })); const o = []; while (l.length) { const w = Y.junctionOrder(l); o.push(l[w].id); l = l.filter((_, i) => i !== w).map(p => ({ ...p, waited: p.waited + 3 })); } return o; })(), 'deterministic');
+  // give way to the right; the main road first
+  assert.equal(Y.rowBetween({ ux: 0, uz: -1, w: 7 }, { ux: -1, uz: 0, w: 7 }), -1, 'b comes from a\'s right');
+  assert.equal(Y.rowBetween({ ux: 0, uz: -1, w: 7 }, { ux: 1, uz: 0, w: 7 }), 1);
+  assert.equal(Y.rowBetween({ ux: 0, uz: -1, w: 4.5 }, { ux: 1, uz: 0, w: 11 }), -1, 'the main road');
+  // braking: a student on the kerb beside a bus does not stop it, one in the lane does
+  const lane = 1.6, hw = 1.225;
+  assert.equal(C.brake(lane, 0, 0, -1, hw, 3.4, -8, 0.25, { pad: 0.15 }), Infinity, 'on the kerb');
+  assert.ok(C.brake(lane, 0, 0, -1, hw, 1.0, -8, 0.25, { pad: 0.15 }) < 6, 'in the lane');
+});

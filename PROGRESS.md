@@ -3,6 +3,24 @@
 Source of truth between sessions (this VM's files don't persist). A fresh session continues from:
 "Continue the VIT simulator from PROGRESS.md". Read `DESIGN.md` first, then this file top to bottom.
 
+## Status (2026-12-25, v0.9)
+
+- **v0.9: "like Stanford Simulator, use game theory"** (user picked every option offered).
+  - Painted look is the default again (Settings > Look > Realistic still there). Title flyover tours the landmarks
+    (src/flyover.js: circle each, glide to the next, name in the corner).
+  - Character (src/character.js, student.js, player.js): customisable SkinnedMesh student, 17 bones, AnimationMixer
+    clips (idle, walkSlow, walk, jog, run, air, land, ride) solved from foot paths with two-bone IK; step phase by
+    distance; Customize screen on the title (presets, hair, face, skin, clothes, bag, lanyard; saved as btb.look).
+    Walk is now 2.1 m/s, run 7.5 m/s (Class Dash PACE.foot would need re-tuning if that mode ever returns).
+  - Crowds (life-trips.js, life-game.js, life-yield.js): trips by hour on FFCS slot ends; route choice as a
+    congestion game solved to a Wardrop/Nash equilibrium (BPR costs, path-based gradient projection, amortised);
+    giving way as a game of chicken with risk dominance and deadlock-free tie-breaks; vehicles brake for walkers.
+    Walk network stitched so all hostels connect. Tests reproduce Braess and Pigou.
+  - Game (src/game/): Discover VIT (33 sourced spots, 9 achievements) and Campus Conquest (8 schools, 12 capture
+    points, rival schools play a Colonel Blotto game learning by multiplicative weights / fictitious play; no time
+    limit). G opens the panel. conquest.js getState/applyRemote/onChange ready for multiplayer.
+- Next: multiplayer (wave 2).
+
 ## Status (2026-12-25, v0.8)
 
 - **v0.8: "every detail realistic"**, built by six parallel agents from real photos (vit.ac.in campus pages,

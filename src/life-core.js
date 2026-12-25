@@ -14,7 +14,7 @@
 // working hours; white SML midi-buses run inside campus; auto stands at the gates; staff and day scholars ride
 // two-wheelers ("two wheelers are always permitted" sign at the sensor zone).
 
-export const KIND = { road: 0, path: 1, steps: 2 };
+export const KIND = { road: 0, path: 1, steps: 2, cut: 3 }; // cut: a stitch across a gap (stitch())
 export const wrap = h => ((h % 24) + 24) % 24;
 
 // Piecewise-linear table [[hour, value], ...] from 0 to 24.
@@ -116,6 +116,93 @@ export function buildNet(paths, { kinds = ['road', 'path', 'steps'], step = 4, s
 }
 
 export const other = (net, e, node) => (net.a[e] === node ? net.b[e] : net.a[e]);
+
+// Close the gaps of a walk network. OSM ways that stop a few metres short of another way, and ways cut where they
+// pass under a building's footprint, leave dead ends and separate pieces (on VIT's data the biggest walkable piece
+// held 7 of the 33 hostels). Each dead end (one kept edge) is joined to the nearest node within maxGap m that is not
+// already close along the network (more than detour x maxGap away by the network, or in another piece) when
+// clear(x0, z0, x1, z1) says the straight line between is open ground. Returns a new net with the extra edges
+// (kind cut, width w) and net.stitched, their count.
+export function stitch(net, keep, clear, { maxGap = 22, detour = 3, w = 2 } = {}) {
+  const deg = new Int32Array(net.n);
+  for (let e = 0; e < net.m; e++) if (keep(e)) { deg[net.a[e]]++; deg[net.b[e]]++; }
+  const cell = maxGap, map = new Map(), key = (i, j) => i * 100003 + j;
+  for (let v = 0; v < net.n; v++) if (deg[v]) { const k = key(Math.floor(net.x[v] / cell), Math.floor(net.z[v] / cell)); let l = map.get(k); if (!l) map.set(k, l = []); l.push(v); }
+  const extra = [], seen = new Set(), reach = detour * maxGap;
+  for (let u = 0; u < net.n; u++) {
+    if (deg[u] !== 1) continue;
+    // what is near along the network (a bounded search: the network is mostly trees of 4 m edges)
+    const near = new Map([[u, 0]]), stack = [u];
+    while (stack.length) {
+      const v = stack.pop(), dv = near.get(v);
+      for (let k = net.start[v]; k < net.start[v + 1]; k++) {
+        const e = net.adj[k];
+        if (!keep(e)) continue;
+        const t = other(net, e, v), d = dv + net.len[e];
+        if (d <= reach && !(near.get(t) <= d)) { near.set(t, d); stack.push(t); }
+      }
+    }
+    const ux = net.x[u], uz = net.z[u], cand = [], i0 = Math.floor(ux / cell), j0 = Math.floor(uz / cell);
+    for (let i = i0 - 1; i <= i0 + 1; i++) for (let j = j0 - 1; j <= j0 + 1; j++) for (const v of map.get(key(i, j)) || []) {
+      if (near.has(v)) continue;
+      const d = Math.hypot(net.x[v] - ux, net.z[v] - uz);
+      if (d <= maxGap) cand.push([d, v]);
+    }
+    cand.sort((p, q) => p[0] - q[0]);
+    for (const [d, v] of cand) {
+      if (!clear(ux, uz, net.x[v], net.z[v])) continue;
+      const k = u < v ? `${u}:${v}` : `${v}:${u}`;
+      if (!seen.has(k)) { seen.add(k); extra.push([u, v, Math.max(0.1, d)]); }
+      break;
+    }
+  }
+  return withEdges(net, extra, w);
+}
+// net plus edges [[u, v, length], ...] of kind cut (CSR rebuilt); net.stitched counts all the cut edges
+export function withEdges(net, extra, w = 2) {
+  const m = net.m + extra.length, a = new Int32Array(m), b = new Int32Array(m), len = new Float32Array(m), ww = new Float32Array(m), kind = new Uint8Array(m);
+  a.set(net.a); b.set(net.b); len.set(net.len); ww.set(net.w); kind.set(net.kind);
+  extra.forEach(([u, v, d], i) => { const e = net.m + i; a[e] = u; b[e] = v; len[e] = d; ww[e] = w; kind[e] = KIND.cut; });
+  const dg = new Int32Array(net.n + 1);
+  for (let e = 0; e < m; e++) { dg[a[e]]++; dg[b[e]]++; }
+  const start = new Int32Array(net.n + 1);
+  for (let i = 0; i < net.n; i++) start[i + 1] = start[i] + dg[i];
+  const fill = start.slice(0, net.n), adj = new Int32Array(2 * m);
+  for (let e = 0; e < m; e++) { adj[fill[a[e]]++] = e; adj[fill[b[e]]++] = e; }
+  return { ...net, m, a, b, len, w: ww, kind, start, adj, stitched: (net.stitched || 0) + extra.length };
+}
+// Join the big pieces that stitch() left apart: each piece of at least minLen m is joined to the biggest (or to one
+// already joined) by the shortest clear straight line up to maxGap m between their nodes. Returns the new net and
+// net.joins: [[x0, z0, x1, z1], ...] for checking.
+export function joinPieces(net, keep, clear, { maxGap = 80, minLen = 300, w = 2.4 } = {}) {
+  const P = pieces(net, keep, 0), order = P.sizes.map((s, i) => i).filter(i => P.sizes[i] >= minLen).sort((i, j) => P.sizes[j] - P.sizes[i]);
+  if (order.length < 2) return { ...net, joins: [] };
+  const nodesOf = new Map(order.map(i => [i, new Set()]));
+  for (let e = 0; e < net.m; e++) { const s = nodesOf.get(P.comp[e]); if (s) { s.add(net.a[e]); s.add(net.b[e]); } }
+  const cell = maxGap / 2, key = (i, j) => i * 100003 + j, grid = new Map(), joined = new Set([order[0]]);
+  const addCells = c => { for (const v of nodesOf.get(c)) { const k = key(Math.floor(net.x[v] / cell), Math.floor(net.z[v] / cell)); let l = grid.get(k); if (!l) grid.set(k, l = []); l.push(v); } };
+  addCells(order[0]);
+  const extra = [], joins = [];
+  for (let pass = 0; pass < 2; pass++) for (const c of order) {
+    if (joined.has(c)) continue;
+    const cand = [];
+    for (const u of nodesOf.get(c)) {
+      const i0 = Math.floor(net.x[u] / cell), j0 = Math.floor(net.z[u] / cell);
+      for (let i = i0 - 2; i <= i0 + 2; i++) for (let j = j0 - 2; j <= j0 + 2; j++) for (const v of grid.get(key(i, j)) || []) {
+        const d = Math.hypot(net.x[v] - net.x[u], net.z[v] - net.z[u]);
+        if (d <= maxGap) cand.push([d, u, v]);
+      }
+    }
+    cand.sort((p, q) => p[0] - q[0]);
+    for (const [d, u, v] of cand.slice(0, 4000)) {
+      if (!clear(net.x[u], net.z[u], net.x[v], net.z[v])) continue;
+      extra.push([u, v, Math.max(0.1, d)]); joins.push([net.x[u], net.z[u], net.x[v], net.z[v]].map(Math.round));
+      joined.add(c); addCells(c);
+      break;
+    }
+  }
+  return { ...withEdges(net, extra, w), joins };
+}
 export const edgeZone = (net, e) => Math.min(net.zone[net.a[e]], net.zone[net.b[e]]);
 
 // The 2-core of the sub-network of edges where keep(e): repeatedly drop nodes with one edge left. What remains is
@@ -209,13 +296,15 @@ export function choose(net, node, from, rand, weight = () => 1) {
 }
 
 // A walker { e, dir (1: a->b, -1: b->a), s (m from the edge's start in travel direction) } moves ds metres. At each
-// node pick(node, fromEdge) gives the next edge, or -1 to turn round there. Returns the nodes crossed.
+// node pick(node, fromEdge) gives the next edge, -1 to turn round there or -2 to stop there (ag.done is set: the
+// walker has arrived). Returns the nodes crossed.
 export function advance(net, ag, ds, pick) {
   ag.s += ds;
   let crossed = 0;
   while (ag.s >= net.len[ag.e] && crossed < 64) {
     ag.s -= net.len[ag.e];
     const node = ag.dir > 0 ? net.b[ag.e] : net.a[ag.e], next = pick(node, ag.e);
+    if (next < -1) { ag.s = net.len[ag.e]; ag.done = true; break; } // -2: arrived (the walker stops at the node)
     if (next < 0) ag.dir = -ag.dir;
     else { ag.dir = net.a[next] === node ? 1 : -1; ag.e = next; }
     crossed++;
@@ -231,11 +320,11 @@ export function posOf(net, ag) {
 }
 
 // ---- vehicle routes: the polyline under a vehicle (a few nodes behind it, a few ahead) --------------------------
-// route = { xs, zs, cum (m from the first kept point), es (edge of each segment), node (last node), edge (last
-// edge) }; d is measured on cum.
+// route = { xs, zs, cum (m from the first kept point), es (edge of each segment), ns (node of each point), node (last
+// node), edge (last edge) }; d is measured on cum.
 export function routeStart(net, e, dir) {
   const s = dir > 0 ? net.a[e] : net.b[e], t = dir > 0 ? net.b[e] : net.a[e];
-  return { xs: [net.x[s], net.x[t]], zs: [net.z[s], net.z[t]], cum: [0, net.len[e]], es: [e], node: t, edge: e };
+  return { xs: [net.x[s], net.x[t]], zs: [net.z[s], net.z[t]], cum: [0, net.len[e]], es: [e], ns: [s, t], node: t, edge: e };
 }
 // Grow the route until it reaches `upto` metres. pick(node, fromEdge) -> next edge or -1 (the route then ends:
 // returns false so the caller can recycle the vehicle).
@@ -244,7 +333,7 @@ export function routeExtend(net, r, upto, pick) {
     const e = pick(r.node, r.edge);
     if (e < 0) return false;
     const t = other(net, e, r.node);
-    r.xs.push(net.x[t]); r.zs.push(net.z[t]); r.cum.push(r.cum[r.cum.length - 1] + net.len[e]); r.es.push(e); r.node = t; r.edge = e;
+    r.xs.push(net.x[t]); r.zs.push(net.z[t]); r.cum.push(r.cum[r.cum.length - 1] + net.len[e]); r.es.push(e); r.ns.push(t); r.node = t; r.edge = e;
   }
   return true;
 }
@@ -254,7 +343,7 @@ export function routeTrim(r, d, keep) {
   while (k < r.cum.length - 2 && r.cum[k + 1] < d - keep) k++;
   if (!k) return d;
   const base = r.cum[k];
-  r.xs.splice(0, k); r.zs.splice(0, k); r.cum.splice(0, k); r.es.splice(0, k);
+  r.xs.splice(0, k); r.zs.splice(0, k); r.cum.splice(0, k); r.es.splice(0, k); r.ns.splice(0, k);
   for (let i = 0; i < r.cum.length; i++) r.cum[i] -= base;
   return d - base;
 }
@@ -281,10 +370,11 @@ export function vehiclePose(r, d, half, lane) {
 
 // Speed cap for a vehicle whose nose is at (fx, fz) heading (ux, uz), half width hw, with an obstacle at (ox, oz) of
 // radius or: none (Infinity) unless the obstacle is ahead within `look` m and inside the lane; then a speed that
-// brings the nose to rest `gap` m short of it (0 at or inside the gap).
-export function brake(fx, fz, ux, uz, hw, ox, oz, or = 0.5, { gap = 3, look = 22, decel = 0.7 } = {}) {
+// brings the nose to rest `gap` m short of it (0 at or inside the gap). pad: the side margin of the lane (people on
+// the kerb beside a bus must not stop it: 0.15 for pedestrians).
+export function brake(fx, fz, ux, uz, hw, ox, oz, or = 0.5, { gap = 3, look = 22, decel = 0.7, pad = 0.6 } = {}) {
   const dx = ox - fx, dz = oz - fz, along = dx * ux + dz * uz, across = Math.abs(dx * -uz + dz * ux);
-  if (along < -1.5 || along > look || across > hw + or + 0.6) return Infinity;
+  if (along < -1.5 || along > look || across > hw + or + pad) return Infinity;
   return Math.max(0, (along - or - gap) * decel);
 }
 

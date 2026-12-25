@@ -127,12 +127,71 @@
   #title .menu { display: flex; gap: 10px; flex-wrap: wrap; }
   #title .menu button.primary { min-width: 150px; font-size: 17px; }
   #title .legal { margin-top: 22px; font-size: 12px; opacity: .8; }
+  #title .tour-name { position: fixed; right: max(18px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom)); font-size: 13px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; opacity: .85; text-shadow: 0 2px 10px rgba(0,0,0,.6); transition: opacity .6s; }
   .panel { background: var(--glass); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; width: min(440px, 100%); box-sizing: border-box; max-height: 80vh; overflow-y: auto; }
   .panel h2 { margin: 0 0 12px; font-size: 20px; }
   .panel fieldset { border: 0; margin: 0 0 14px; padding: 0; } .panel legend { font-size: 12px; letter-spacing: .12em; text-transform: uppercase; opacity: .7; margin-bottom: 6px; }
   .seg { display: flex; flex-wrap: wrap; gap: 6px; } .seg button { padding: 8px 12px; min-height: 40px; } .seg button[aria-pressed="true"] { background: var(--accent); color: #1a0f06; border-color: var(--accent); font-weight: 700; }
   .panel p { margin: 0 0 10px; font-size: 13px; opacity: .85; } .panel a { color: var(--accent); }
+  /* Customize: the student stands right of the panel (above it on tall screens); colour swatches */
+  #customize { align-content: center; background: linear-gradient(to right, rgba(16,14,12,.75) 0%, rgba(16,14,12,.25) 38%, rgba(16,14,12,0) 55%); }
+  #customize .panel { width: min(400px, 100%); max-height: 86vh; } #customize fieldset { margin-bottom: 10px; }
+  .opts { display: flex; flex-wrap: wrap; gap: 6px; }
+  .opts button { padding: 6px 10px; min-height: 36px; font-size: 14px; } .opts button[aria-pressed="true"] { background: var(--accent); color: #1a0f06; border-color: var(--accent); font-weight: 700; }
+  .sw { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 6px; }
+  .sw button { width: 30px; height: 30px; min-height: 0; padding: 0; border-radius: 50%; border: 2px solid rgba(255,245,234,.35); }
+  .sw button[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: 2px; border-color: #fff; }
+  @media (max-aspect-ratio: 1/1) { #customize { align-content: end; background: linear-gradient(to top, rgba(16,14,12,.85) 0%, rgba(16,14,12,.3) 45%, rgba(16,14,12,0) 60%); }
+    #customize .panel { max-height: 46vh; } }
   .note { font-size: 12px; opacity: .65; }
+
+  /* game layer (src/game): the G panel, discovery toasts, the capture-point card and the standings chip */
+  .g-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; box-shadow: 0 0 0 1px rgba(0,0,0,.4); }
+  #topright #g-chip { width: auto; padding: 0 10px; display: flex; align-items: center; gap: 2px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #btn-game[aria-pressed="true"] { background: var(--accent); color: #1a0f06; border-color: var(--accent); }
+  #g-toast { position: absolute; left: 50%; bottom: calc(58px + var(--sab)); transform: translate(-50%, 10px); opacity: 0; transition: opacity .45s, transform .45s;
+             background: var(--glass); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 10px; padding: 10px 16px; width: min(440px, calc(100vw - 32px)); box-sizing: border-box; }
+  #g-toast.on { opacity: 1; transform: translate(-50%, 0); }
+  #g-toast.ach { border-left-color: #ffd24a; } #g-toast.lost { border-left-color: #ff5a3c; }
+  #g-toast .g-kind { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--accent); font-weight: 800; }
+  #g-toast.ach .g-kind { color: #ffd24a; }
+  #g-toast .g-name { font-size: 20px; font-weight: 800; line-height: 1.2; } #g-toast .g-fact { font-size: 14px; opacity: .9; margin-top: 2px; }
+  #g-point { position: absolute; right: calc(12px + var(--sar)); top: calc(66px + var(--sat)); width: 250px; background: var(--glass); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 13px; }
+  #g-point .note { margin-top: 4px; }
+  .g-prow { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; } .g-prow b { font-size: 15px; } .g-val { color: #ffd24a; font-size: 11px; letter-spacing: .05em; }
+  .g-hot { color: #ff7a5a; font-size: 11px; text-transform: uppercase; letter-spacing: .1em; font-weight: 800; }
+  .g-rows div { display: flex; align-items: center; gap: 4px; margin-top: 3px; } .g-rows span { width: 52px; font-weight: 600; font-size: 12px; }
+  .g-rows i { display: block; height: 8px; border-radius: 4px; } .g-rows em { font-style: normal; opacity: .7; font-size: 11px; font-variant-numeric: tabular-nums; }
+  .g-capbar, .g-barbg { height: 6px; background: rgba(255,245,234,.14); border-radius: 3px; overflow: hidden; margin-top: 6px; }
+  .g-capbar i, .g-barbg div { display: block; height: 100%; background: var(--accent); }
+  .g-press { display: flex; height: 6px; margin-top: 5px; gap: 2px; } .g-press i { display: block; height: 100%; border-radius: 2px; }
+  #game { position: fixed; top: 0; right: 0; bottom: 0; z-index: 22; width: min(420px, 100vw); box-sizing: border-box; display: flex; flex-direction: column;
+          background: var(--glass); border-left: 1px solid var(--line); padding: calc(12px + var(--sat)) calc(12px + var(--sar)) calc(12px + var(--sab)) 14px;
+          -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+  #game .g-head { display: flex; gap: 8px; align-items: center; } #game .g-head .g-seg { flex: 1; flex-wrap: nowrap; }
+  .g-seg { display: flex; flex-wrap: wrap; gap: 6px; } .g-seg button { padding: 8px 12px; min-height: 44px; }
+  .g-seg button[aria-pressed="true"] { background: var(--accent); color: #1a0f06; border-color: var(--accent); font-weight: 700; }
+  #g-body { overflow-y: auto; flex: 1; min-height: 0; margin-top: 10px; padding-right: 4px; -webkit-overflow-scrolling: touch; }
+  #g-body h3 { font-size: 12px; letter-spacing: .12em; text-transform: uppercase; opacity: .75; margin: 16px 0 6px; }
+  #g-body p { font-size: 13px; margin: 4px 0 10px; } #g-body fieldset { border: 0; margin: 0 0 10px; padding: 0; }
+  #g-body legend { font-size: 12px; letter-spacing: .12em; text-transform: uppercase; opacity: .7; margin-bottom: 6px; }
+  .g-teams button { padding: 8px 10px; } .g-seg button:disabled { opacity: .4; cursor: default; }
+  .g-prog { font-size: 15px; } .g-prog b { font-size: 22px; color: var(--accent); }
+  .g-ach, .g-spots, .g-points { list-style: none; margin: 0; padding: 0; }
+  .g-ach { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .g-ach li { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; opacity: .55; font-size: 12px; } .g-ach li.got { opacity: 1; border-color: #ffd24a; }
+  .g-ach b, .g-spots b { display: block; font-size: 13px; } .g-ach li.got b { color: #ffd24a; }
+  .g-spots li { padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 13px; } .g-spots span { display: block; opacity: .8; font-size: 12px; }
+  .g-spots li.lock { opacity: .5; }
+  .g-points li { padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+  .g-table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .g-table th { text-align: left; opacity: .6; font-weight: 600; padding: 3px 4px; } .g-table td { padding: 4px; border-top: 1px solid var(--line); white-space: nowrap; }
+  .g-table tr.me td { background: rgba(255,122,47,.16); font-weight: 700; }
+  @media (max-width: 560px) {
+    #g-point { top: auto; right: auto; left: calc(12px + var(--sal)); bottom: calc(170px + var(--sab)); width: 210px; font-size: 12px; }
+    #g-toast { bottom: auto; top: calc(150px + var(--sat)); } #topright .g-inf, #topright #g-chip > span { display: none; }
+    .g-table th:last-child, .g-table td:last-child { display: none; }
+  }
 </style>
 </head>
 <body>
@@ -142,7 +201,9 @@
   <div id="mini-wrap"><canvas id="mini" width="150" height="150"></canvas><div id="where"></div></div>
   <div id="banner"><div class="b-kind"></div><div class="b-name"></div></div>
   <div id="topright">
+    <button id="g-chip" hidden aria-label="Campus Conquest standings"></button>
     <div id="clock">12:00</div>
+    <button id="btn-game" aria-label="Discover VIT and Campus Conquest (G)" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M5 21V4M5 4h11l-2 3.5L16 11H5"/></svg></button>
     <button id="btn-map" aria-label="Map (M)"><svg viewBox="0 0 24 24"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z M9 4v14 M15 6v14"/></svg></button>
     <button id="btn-settings" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg></button>
   </div>
@@ -151,7 +212,9 @@
     <div class="d-time">0:00.0</div>
     <div class="d-next"><svg class="d-arrow" viewBox="0 0 24 24"><path d="M12 2l7 18-7-4-7 4z" fill="#ffd24a" stroke="#1a0f06" stroke-width="1.2" stroke-linejoin="round"/></svg><span class="d-name"></span><span class="d-dist"></span></div>
   </div>
-  <div id="hint">Click to look · WASD to walk · Shift to run · Space to jump · B for the bike · M for the map · Walk through a dark doorway to go inside</div>
+  <div id="g-toast"><div class="g-kind"></div><div class="g-name"></div><div class="g-fact"></div></div>
+  <div id="g-point" hidden></div>
+  <div id="hint">Click to look · WASD to walk · Shift to run · Space to jump · B for the bike · M for the map · G for games · Walk through a dark doorway to go inside</div>
   <div id="credit">© OpenStreetMap contributors</div>
 </div>
 <div id="touch" hidden></div>
@@ -166,6 +229,11 @@
   </div>
 </div>
 
+<div id="game" hidden role="dialog" aria-label="Discover VIT and Campus Conquest">
+  <div class="g-head"><div class="g-seg"><button data-tab="discover" aria-pressed="true">Discover VIT</button><button data-tab="conquest" aria-pressed="false">Campus Conquest</button></div><button id="game-close" aria-label="Close">✕</button></div>
+  <div id="g-body"></div>
+</div>
+
 <div id="mapview" hidden>
   <canvas id="mapcanvas"></canvas>
   <div id="mapside">
@@ -178,7 +246,8 @@
 <div id="title" class="screen" hidden>
   <h1>VIT Vellore<br><span>Simulator</span></h1>
   <p class="tag">A walk around the real VIT Vellore campus, mapped from OpenStreetMap, from noon heat to lit-up hostel nights.</p>
-  <div class="menu"><button id="btn-play" class="primary">Play</button><button id="btn-real" onclick="location.href='real.html'" title="Google's photographed 3D campus">Real 3D</button><button id="btn-title-settings">Settings</button><button id="btn-credits">Credits</button></div>
+  <div class="menu"><button id="btn-play" class="primary">Play</button><button id="btn-customize">Customize</button><button id="btn-real" onclick="location.href='real.html'" title="Google's photographed 3D campus">Real 3D</button><button id="btn-title-settings">Settings</button><button id="btn-credits">Credits</button></div>
+  <div id="tour-name" class="tour-name"></div>
   <div class="legal">Unofficial fan project. <strong>Not affiliated with VIT.</strong> Map data © OpenStreetMap contributors.</div>
 </div>
 
@@ -191,6 +260,15 @@
     <fieldset><legend>Sound</legend><div class="seg" data-setting="sound"><button data-v="on">On</button><button data-v="off">Off</button></div></fieldset>
     <fieldset><legend>Time of day</legend><div class="seg" data-setting="time"><button data-v="cycle">Cycle</button><button data-v="noon">Noon</button><button data-v="golden">Golden hour</button><button data-v="dusk">Dusk</button><button data-v="night">Night</button></div></fieldset>
     <button id="settings-back" class="primary">Done</button>
+  </div>
+</div>
+
+<div id="customize" class="screen" hidden>
+  <div class="panel">
+    <h2>Customize</h2>
+    <div id="cz-body"></div>
+    <p class="note">Drag beside the panel to turn round. Saved on this device.</p>
+    <button id="cz-done" class="primary">Done</button>
   </div>
 </div>
 

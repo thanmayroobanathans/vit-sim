@@ -5,73 +5,40 @@
 //   vector { x, y } with its own pace, run, look deltas in px, and jump.
 // - Collision is 2D against building footprints (cheap, exact enough), plus terrain height from heightAt(), so the
 //   player walks on the same surface the GPU draws.
-// - The step phase advances by distance walked, not by time, so the feet never slide whatever the speed.
+// - Walk is a brisk 2.1 m/s; Shift (or the stick pushed past its rim) runs at 7.5 m/s. The character (character.js)
+//   plays keyframed clips through an AnimationMixer; its step phase advances by distance walked, not by time, so the
+//   feet never slide whatever the speed, and it leans into turns (on the bike, rider and bike lean together).
 // - The camera sits over the shoulder at ~4.5 m and pulls in when a building or the ground is in the way (a short
 //   march along the view ray against the same footprints), snapping in fast and easing back out.
-// The character is student.js (a stand-in until the Tripo character); its gait comes from gait.js.
+// - showcase(dt) poses the student facing the camera for the title's Customize screen; setLook() changes and saves
+//   the look (character.js / student.js).
 // - B (or the touch bike button) gets on or off the bicycle (bike.js). Riding keeps a speed that builds and fades,
 //   steers toward the stick or keys at a rate that slows with speed, pedals by distance (ride.js leg IK), and the
 //   camera sits a little further back and swings round behind the bike when you are not turning it yourself.
 import * as THREE from 'three';
 import { inside, closest } from './geom.js';
-import { buildStudent } from './student.js';
-import { legAngles, armAngles, strideLength, runWeight, pelvisBob } from './gait.js';
+import { buildCharacter, loadLook, saveLook, leanAngle } from './character.js';
 import { buildBike } from './bike.js';
-import { BIKE, approach, turnRate, turnToward, crankAdvance, legPose } from './ride.js';
+import { BIKE, approach, turnRate, turnToward, crankAdvance } from './ride.js';
 
-const R = 0.35, WALK = 4.2, SPRINT = 9, DIST = 4.5, EYE = 1.55, BIKE_DIST = 5.1;
+const R = 0.35, WALK = 2.1, SPRINT = 7.5, DIST = 4.5, EYE = 1.55, BIKE_DIST = 5.1;
+const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 
 export function createPlayer({ camera, dom, heightAt, buildings, intent = { x: 0, y: 0, run: false, lookX: 0, lookY: 0, jump: false, bike: false }, onRide = () => {}, interiors = null }) {
   const pos = new THREE.Vector3(0, heightAt(0, 0), 0);
   const st = { yaw: 0, camYaw: 0, camPitch: -0.18, vy: 0, ground: true, phase: 0, camDist: DIST, sprint: false,
-    bike: false, v: 0, crank: 0, lookAt: 0 };
+    bike: false, v: 0, crank: 0, lookAt: 0, turn: 0, lean: 0, spin: 0 };
   const keys = new Set();
 
-  // character: the low-poly student (student.js), posed every frame from real gait data (gait.js)
-  const student = buildStudent(1 + Math.floor(Math.random() * 1000));
-  const B = student.bones, rig = new THREE.Group();
-  rig.add(student.mesh);
+  // character: the customisable student (character.js), its look saved in localStorage; the bike beside it
+  const character = buildCharacter(loadLook()), rig = new THREE.Group();
+  rig.add(character.object);
   const bike = buildBike();
   rig.add(bike.group);
   function ride(on = !st.bike) {
     if (on === st.bike) return;
     st.bike = on; st.v = 0; bike.group.visible = on;
-    if (!on) { B.hips.position.z = 0; for (const s of ['L', 'R']) { B['uArm' + s].rotation.set(0, 0, 0); B['fArm' + s].rotation.set(0, 0, 0); B['foot' + s].rotation.set(0, 0, 0); } }
     onRide(on);
-  }
-  // on the bike: hips on the saddle, legs on the pedals (IK), torso leaning to the bars, arms forward, head level
-  function ridePose(dist) {
-    st.crank = (st.crank + crankAdvance(dist)) % (2 * Math.PI);
-    B.hips.position.y = BIKE.hip[1] + 0.02; B.hips.position.z = BIKE.hip[0];
-    for (const [s, side] of [['L', -1], ['R', 1]]) {
-      const leg = legPose(st.crank, side);
-      B['thigh' + s].rotation.x = leg.hip; B['shin' + s].rotation.x = -leg.knee; B['foot' + s].rotation.x = -0.15;
-      B['uArm' + s].rotation.x = 1.0; B['uArm' + s].rotation.z = side * 0.12; B['fArm' + s].rotation.x = 0.35;
-    }
-    B.torso.rotation.x = -0.38 - Math.min(0.12, st.v * 0.01); // lean in more at speed
-    B.head.rotation.x = 0.42;
-    bike.update(dist, st.crank);
-  }
-  const anim = { speed: 0, move: 0, air: 0 };
-  const ease = (cur, to, rate, dt) => cur + (to - cur) * Math.min(1, dt * rate);
-  function pose(dt, moved) {
-    anim.speed = ease(anim.speed, moved / Math.max(dt, 1e-4), 6, dt);                    // ~1/6 s lag: a change of pace takes a few steps
-    anim.move = ease(anim.move, anim.speed > 0.4 ? 1 : 0, 8, dt);
-    anim.air = ease(anim.air, st.ground ? 0 : 1, 12, dt);
-    const w = runWeight(anim.speed), m = anim.move, a = anim.air;
-    st.phase = (st.phase + moved / strideLength(Math.max(anim.speed, 0.5))) % 1;          // by distance, never by time
-    for (const [s, off, side] of [['L', 0, -1], ['R', 0.5, 1]]) {
-      const ph = (st.phase + off) % 1, leg = legAngles(ph, w), arm = armAngles(ph, w);
-      B['thigh' + s].rotation.x = leg.hip * m + a * 0.55;
-      B['shin' + s].rotation.x = -(leg.knee * m + (1 - m) * 0.04) - a * 0.9;
-      B['foot' + s].rotation.x = leg.ankle * m;
-      B['uArm' + s].rotation.x = arm.shoulder * m + a * 0.3;
-      B['uArm' + s].rotation.z = side * (0.07 + a * 0.5);                                   // a little out from the body; wide in the air
-      B['fArm' + s].rotation.x = arm.elbow * m + (1 - m) * 0.14;
-    }
-    B.hips.position.y = student.rest.hipsY + pelvisBob(st.phase, w) * m;
-    B.torso.rotation.x = -0.14 * w * m;                                                     // lean into a run
-    B.head.rotation.x = 0.1 * w * m;                                                        // eyes stay level
   }
 
   // ---- input
@@ -138,7 +105,7 @@ export function createPlayer({ camera, dom, heightAt, buildings, intent = { x: 0
     }
     if (intent.jump) { intent.jump = false; if (st.ground) { st.vy = st.bike ? 3 : 5; st.ground = false; } }
     if (intent.bike) { intent.bike = false; ride(); }
-    const x0 = pos.x, z0 = pos.z;
+    const x0 = pos.x, z0 = pos.z, yaw0 = st.yaw;
     if (st.bike) { // speed builds and fades; steer toward where the keys or stick point, slower when fast
       const want = move.lengthSq() > 0 ? Math.atan2(-move.x, -move.z) : st.yaw;
       const back = Math.abs(Math.atan2(Math.sin(want - st.yaw), Math.cos(want - st.yaw))) > 2.2; // pulling back: brake, then turn
@@ -164,7 +131,13 @@ export function createPlayer({ camera, dom, heightAt, buildings, intent = { x: 0
     const moved = Math.hypot(pos.x - x0, pos.z - z0);
     rig.position.copy(pos);
     rig.rotation.y = st.yaw;
-    if (st.bike) ridePose(st.ground ? moved : 0); else pose(dt, st.ground ? moved : 0);
+    st.turn += (wrap(st.yaw - yaw0) / dt - st.turn) * Math.min(1, dt * 8);                   // yaw rate, smoothed
+    const ground = st.ground ? moved : 0;
+    if (st.bike) { st.crank = (st.crank + crankAdvance(ground)) % (2 * Math.PI); bike.update(ground, st.crank); }
+    st.lean += ((st.bike ? leanAngle(st.v, st.turn) : 0) - st.lean) * Math.min(1, dt * 5);   // bike and rider lean together
+    rig.rotation.z = st.lean;
+    character.update(dt, { speed: st.bike ? st.v : moved / dt, dist: ground, onGround: st.ground, riding: st.bike, vy: st.vy,
+      crank: st.crank, turn: st.bike ? 0 : Math.max(-0.8, Math.min(0.8, st.turn * 0.5)) }); // on foot: a gentler lean
 
     // camera: orbit the pivot, pull in when blocked
     const pivot = new THREE.Vector3(pos.x, pos.y + EYE, pos.z);
@@ -185,8 +158,24 @@ export function createPlayer({ camera, dom, heightAt, buildings, intent = { x: 0
     if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, dt * 6); camera.updateProjectionMatrix(); }
   }
 
+  // the title's Customize screen: the student faces a close camera standing in the open (where the view looks), and
+  // stands right of the panel on wide screens or above it on tall ones; drag turns them round (spin)
+  function showcase(dt) {
+    const fx = Math.sin(st.camYaw), fz = Math.cos(st.camYaw), wide = camera.aspect >= 1, d = wide ? 2.8 : 3.6;
+    rig.position.copy(pos); rig.rotation.set(0, st.camYaw + st.spin, 0); rig.visible = true;
+    character.update(dt, { speed: 0, onGround: true, riding: st.bike, crank: st.crank });
+    camera.position.set(pos.x - fx * d, pos.y + (wide ? 1.2 : 1.35), pos.z - fz * d);
+    const side = wide ? 0.8 : 0;
+    camera.lookAt(pos.x + fz * side, pos.y + (wide ? 0.95 : 0.45), pos.z - fx * side);
+    const fov = wide ? 40 : 52;
+    if (Math.abs(camera.fov - fov) > 0.05) { camera.fov = fov; camera.updateProjectionMatrix(); }
+  }
+
   return {
-    rig, pos, state: st, update, ride,
+    rig, pos, state: st, update, ride, character, showcase,
+    getLook: () => character.look,
+    setLook(look) { character.setLook(look); saveLook(character.look); },
+    spin(dx) { st.spin += dx * 0.012; },
     go(x, z) { pos.set(x, heightAt(x, z), z); st.vy = 0; st.v = 0; },
     look(yaw, pitch = st.camPitch) { st.camYaw = yaw; st.camPitch = pitch; },
   };
