@@ -29,6 +29,9 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 20 }
       - name: Build site
+        env:
+          # optional repo secret: a referrer-restricted key so visitors can use Real 3D without their own
+          GOOGLE_MAPS_KEY: ${{ secrets.GOOGLE_MAPS_KEY }}
         run: |
           npm i --no-save esbuild@0.24.2
           node tools/build_site.mjs _site "${GITHUB_SHA}"

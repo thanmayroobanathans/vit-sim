@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>VIT Vellore Simulator · Real 3D</title>
+<meta name="theme-color" content="#0f1115">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<style>
+  :root { color-scheme: dark; --ink: #f4f1ea; --dim: rgba(244, 241, 234, .72); --glass: rgba(16, 18, 22, .62); --line: rgba(255, 255, 255, .14); --acc: #ff8a3d; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0f1115; color: var(--ink); font: 15px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-user-select: none; user-select: none; touch-action: none; }
+  canvas { display: block; position: fixed; inset: 0; width: 100%; height: 100%; }
+  .panel { position: fixed; background: var(--glass); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border: 1px solid var(--line); border-radius: 12px; }
+  #bar { top: max(10px, env(safe-area-inset-top)); left: max(10px, env(safe-area-inset-left)); right: max(10px, env(safe-area-inset-right)); display: flex; gap: 8px; align-items: center; padding: 6px; flex-wrap: wrap; }
+  #bar a, #bar button, #bar select { font: inherit; color: var(--ink); background: rgba(255, 255, 255, .08); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; text-decoration: none; min-height: 36px; }
+  #bar select { max-width: 46vw; }
+  #bar button[aria-pressed="true"] { background: var(--acc); color: #1a0f06; border-color: transparent; }
+  #bar .spacer { flex: 1; }
+  #status { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 16px 20px; max-width: min(92vw, 460px); text-align: center; }
+  #status[hidden], #keybox[hidden] { display: none; }
+  #keybox { left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(92vw, 460px); padding: 18px; }
+  #keybox h1 { font-size: 18px; margin: 0 0 6px; }
+  #keybox p { margin: 6px 0; color: var(--dim); font-size: 14px; }
+  #keybox input { width: 100%; font: inherit; padding: 10px; border-radius: 8px; border: 1px solid var(--line); background: rgba(0, 0, 0, .35); color: var(--ink); margin: 8px 0; -webkit-user-select: text; user-select: text; }
+  #keybox button { font: inherit; padding: 9px 14px; border-radius: 8px; border: 0; background: var(--acc); color: #1a0f06; font-weight: 600; }
+  #keybox a { color: var(--acc); }
+  #attr { left: max(8px, env(safe-area-inset-left)); bottom: max(8px, env(safe-area-inset-bottom)); display: flex; gap: 8px; align-items: center; padding: 4px 8px; font-size: 11px; color: var(--dim); max-width: calc(100vw - 16px); border-radius: 8px; }
+  #attr img { height: 16px; display: block; }
+  #hint { right: max(8px, env(safe-area-inset-right)); bottom: max(8px, env(safe-area-inset-bottom)); padding: 6px 10px; font-size: 12px; color: var(--dim); border-radius: 8px; }
+  #cross { position: fixed; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: rgba(255, 255, 255, .7); pointer-events: none; }
+  .touch #hint, .touch #cross { display: none; }
+  #stick { position: fixed; left: 0; bottom: 0; width: 50%; height: 55%; display: none; }
+  #lookpad { position: fixed; right: 0; bottom: 0; width: 50%; height: 80%; display: none; }
+  .touch #stick, .touch #lookpad { display: block; }
+  #knob { position: absolute; width: 110px; height: 110px; margin: -55px 0 0 -55px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .35); display: none; }
+  #knob i { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; background: rgba(255, 255, 255, .45); }
+  #tbtns { position: fixed; right: max(12px, env(safe-area-inset-right)); bottom: calc(max(12px, env(safe-area-inset-bottom)) + 34px); display: none; flex-direction: column; gap: 10px; }
+  .touch #tbtns { display: flex; }
+  #tbtns button { width: 58px; height: 58px; border-radius: 50%; font: 600 13px system-ui, sans-serif; color: var(--ink); background: var(--glass); border: 1px solid var(--line); }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="cross"></div>
+<div id="bar" class="panel">
+  <a href="./" title="Back to the game">← Game</a>
+  <select id="place" aria-label="Go to a place"></select>
+  <button id="mode" aria-pressed="false" title="F">Fly</button>
+  <span class="spacer"></span>
+  <button id="quality" title="Detail">Detail: Auto</button>
+</div>
+<div id="status" class="panel">Loading the real campus…</div>
+<div id="keybox" class="panel" hidden>
+  <h1>Real 3D needs a Google Maps key</h1>
+  <p>This mode streams Google's photorealistic 3D scan of VIT Vellore (Map Tiles API). Paste an API key with the Map Tiles API enabled. It is kept only in this browser.</p>
+  <input id="keyin" type="password" autocomplete="off" spellcheck="false" placeholder="AIza…">
+  <button id="keysave">Start</button>
+  <p id="keyerr"></p>
+  <p><a href="https://developers.google.com/maps/documentation/tile/get-api-key" target="_blank" rel="noopener">How to get a key</a> · <a href="./">Back to the game</a></p>
+</div>
+<div id="attr" class="panel"><img alt="Google" src="https://maps.gstatic.com/mapfiles/api-3/images/google_white5.png"><span id="attrtext"></span></div>
+<div id="hint" class="panel">Click to look · WASD walk · Shift run · Space jump · F fly (Space/C up/down, wheel = speed)</div>
+<div id="stick"><div id="knob"><i></i></div></div>
+<div id="lookpad"></div>
+<div id="tbtns"><button id="tjump">Jump</button><button id="tup" hidden>Up</button><button id="tdown" hidden>Down</button></div>
+<!-- three.js r170 + 3DTilesRendererJS 0.5.5 (vendor/), no build step in dev; tools/build_site.mjs bundles this page too -->
+<script type="importmap">
+{ "imports": { "three": "./vendor/three/three.module.min.js", "three/addons/": "./vendor/three/addons/" } }
+</script>
+<script type="module" src="src/real/real.js"></script>
+</body>
+</html>
