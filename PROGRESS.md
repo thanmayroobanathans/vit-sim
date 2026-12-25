@@ -19,7 +19,13 @@ Source of truth between sessions (this VM's files don't persist). A fresh sessio
   - Game (src/game/): Discover VIT (33 sourced spots, 9 achievements) and Campus Conquest (8 schools, 12 capture
     points, rival schools play a Colonel Blotto game learning by multiplicative weights / fictitious play; no time
     limit). G opens the panel. conquest.js getState/applyRemote/onChange ready for multiplayer.
-- Next: multiplayer (wave 2).
+- **v1.0 multiplayer** (src/net/*, vendor/trystero/: Trystero 0.27 + noble-secp256k1, MIT): rooms by 6-letter code or
+  ?room= link (title button and game panel), serverless signalling over public Nostr relays, WebRTC peer to peer.
+  Remote players are the real customisable students (bike when riding), 120 ms interpolation, name tags within
+  60 m in school colour, wave/cheer emotes, no chat. Conquest state merges via applyRemote; friends in a ring count
+  (game.setOthers). Every message rebuilt from known keys, clamped, size-capped, rate-limited. Verified live with
+  two browser profiles over nos.lol/relay.damus.io. Not verified: phones on mobile networks (no TURN server, some
+  carrier NATs may block), share sheet, app builds.
 
 ## Status (2026-12-25, v0.8)
 

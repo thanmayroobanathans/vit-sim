@@ -231,6 +231,7 @@
 
 <div id="game" hidden role="dialog" aria-label="Discover VIT and Campus Conquest">
   <div class="g-head"><div class="g-seg"><button data-tab="discover" aria-pressed="true">Discover VIT</button><button data-tab="conquest" aria-pressed="false">Campus Conquest</button></div><button id="game-close" aria-label="Close">✕</button></div>
+  <div id="g-net"></div>
   <div id="g-body"></div>
 </div>
 
@@ -246,7 +247,7 @@
 <div id="title" class="screen" hidden>
   <h1>VIT Vellore<br><span>Simulator</span></h1>
   <p class="tag">A walk around the real VIT Vellore campus, mapped from OpenStreetMap, from noon heat to lit-up hostel nights.</p>
-  <div class="menu"><button id="btn-play" class="primary">Play</button><button id="btn-customize">Customize</button><button id="btn-real" onclick="location.href='real.html'" title="Google's photographed 3D campus">Real 3D</button><button id="btn-title-settings">Settings</button><button id="btn-credits">Credits</button></div>
+  <div class="menu"><button id="btn-play" class="primary">Play</button><button id="btn-customize">Customize</button><button id="btn-friends">Play with friends</button><button id="btn-real" onclick="location.href='real.html'" title="Google's photographed 3D campus">Real 3D</button><button id="btn-title-settings">Settings</button><button id="btn-credits">Credits</button></div>
   <div id="tour-name" class="tour-name"></div>
   <div class="legal">Unofficial fan project. <strong>Not affiliated with VIT.</strong> Map data © OpenStreetMap contributors.</div>
 </div>
@@ -278,7 +279,7 @@
     <p>Unofficial fan project. Not affiliated with, or endorsed by, Vellore Institute of Technology. No VIT logos or marks are used.</p>
     <p>Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>, under the Open Database License. The game's map data is a derived database, also under the ODbL.</p>
     <p id="credit-dem"></p>
-    <p>Built on the campus toolkit by the Stanford Simulator contributors (MIT). Rendering by three.js (MIT). Surface textures from <a href="https://polyhaven.com" target="_blank" rel="noopener">Poly Haven</a> (CC0).</p>
+    <p>Built on the campus toolkit by the Stanford Simulator contributors (MIT). Rendering by three.js (MIT). Play with friends by <a href="https://github.com/dmotz/trystero" target="_blank" rel="noopener">Trystero</a> (MIT) and noble-secp256k1 (MIT), over public Nostr relays. Surface textures from <a href="https://polyhaven.com" target="_blank" rel="noopener">Poly Haven</a> (CC0).</p>
     <p class="note">Sounds are synthesised in the browser. Generated art, models and audio: none yet in this version.</p>
     <button id="credits-back" class="primary">Back</button>
   </div>

@@ -144,6 +144,7 @@ export function createGame({ THREE, scene, camera, places, player, heightAt, fre
 
   // ---- per frame
   let checkT = 0, hudT = 0, lastX = player.pos.x, lastZ = player.pos.z, lastHour = 12;
+  let others = () => []; // friends in the room ([{ team, x, z }], from src/net via setOthers) push in rings too
   function update(dt, hour = 12) {
     lastHour = hour;
     checkT -= dt;
@@ -153,7 +154,7 @@ export function createGame({ THREE, scene, camera, places, player, heightAt, fre
       onDiscovery(checkDiscovery(C.discovery(), spots, player.pos, { hour, bike: !!player.state.bike, moved }));
     }
     if (C.isOn()) {
-      for (const e of C.tick(dt, { humans: [{ team: C.team(), x: player.pos.x, z: player.pos.z }] })) {
+      for (const e of C.tick(dt, { humans: [{ team: C.team(), x: player.pos.x, z: player.pos.z }, ...others()] })) {
         if (e.mine) { C.discovery().stats.caps++; fanfare(); toast(`Captured for ${e.team}`, e.point.name, `Worth ${e.point.v} influence a second while you hold it.`); onDiscovery(checkAchievements(C.discovery(), spots)); }
         else if (e.prev && e.prev === C.team()) toast(`${e.team} took it`, `Your ${e.point.name}`, '', 'lost');
       }
@@ -175,5 +176,6 @@ export function createGame({ THREE, scene, camera, places, player, heightAt, fre
   }
 
   const stats = { spots: spots.length, points: layout.length, found: foundCount, markers: markers.stats, on: () => C.isOn() };
-  return { update, show, toggle: () => show(), isOpen: () => open, setTab, stats, simulate, layout, spots, conquest: C, toast };
+  return { update, show, toggle: () => show(), isOpen: () => open, setTab, stats, simulate, layout, spots, conquest: C, toast,
+    setOthers: f => { others = typeof f === 'function' ? f : () => []; } };
 }

@@ -40,6 +40,7 @@ import { createMaps } from './map.js';
 import { BLOCKS, makeRoute, createRun, routeKey, fmt } from './dash.js';
 import { unlockAudio, setMuted, chime, countdown, warn, bell, fanfare } from './sfx.js';
 import { createGame } from './game/index.js';
+import { createNet } from './net/index.js';
 
 const $ = id => document.getElementById(id);
 const bar = (p, text) => { $('bar').style.transform = `scaleX(${p})`; if (text) $('status').textContent = text; };
@@ -195,6 +196,8 @@ async function main() {
   $('map-close').addEventListener('click', () => maps.show(false));
   // the optional game layer (src/game): Discover VIT and Campus Conquest; G or the flag button opens its panel
   const game = createGame({ THREE, scene, camera, places, player, heightAt, freeSpot, preset });
+  // Play with friends (src/net): rooms by code over WebRTC, friends drawn with name tags, Conquest shared
+  const net = createNet({ THREE, scene, camera, player, game, data, start: () => { if (!playing) play(); } });
   if (touch) { $('touch').hidden = false; installTouch($('touch'), intent, { onMap: () => maps.show(true) }); $('hint').hidden = true; }
 
   // ---- spawn: ?at=, else the plaza inside the main gate, looking into campus
@@ -388,13 +391,14 @@ async function main() {
       const h = Math.floor(hour), m = Math.floor((hour - h) * 60);
       $('clock').textContent = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
     }
+    net.update(dt, playing);
     post.render(dt);
   };
-  const info = { name, preset, gpu: gpuName, look: () => lookChoice, detail: detail.stats, post: post.stats, shadows: shadows.stats, grass: extras[0].stats, props: extras[1].stats, water: extras[2].stats, rail: rail.stats, details: details.stats, life: life.stats, interiors: interiors.stats, buildings: buildings.stats, landmarks: landmarks.stats, trees: trees.stats, places: places.list.length, game: game.stats };
+  const info = { name, preset, gpu: gpuName, look: () => lookChoice, detail: detail.stats, post: post.stats, shadows: shadows.stats, grass: extras[0].stats, props: extras[1].stats, water: extras[2].stats, rail: rail.stats, details: details.stats, life: life.stats, interiors: interiors.stats, buildings: buildings.stats, landmarks: landmarks.stats, trees: trees.stats, places: places.list.length, game: game.stats, net: net.stats };
   if (qs.has('debug')) {
     installDebug({ renderer, frame, player, heightAt, info });
     Object.assign(window.toolkit, { dash, startDash, stopDash, rail, interiors, scene, camera }); // Class Dash and the railway, for bot playtests
-    window.toolkit.game = game; // the game layer: game.simulate(s), game.show(), game.conquest (getState, applyRemote, ...)
+    window.toolkit.net = net; window.toolkit.game = game; // the game layer: game.simulate(s), game.show(), game.conquest (getState, applyRemote, ...)
     const r = renderer.info; // for the qa-release canvas inspector
     Object.defineProperty(window, '__THREE_GAME_DIAGNOSTICS__', { get: () => ({ renderer: { calls: r.render.calls, triangles: r.render.triangles, geometries: r.memory.geometries, textures: r.memory.textures } }) });
   }
