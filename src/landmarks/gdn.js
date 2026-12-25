@@ -2,7 +2,10 @@
 // ring + 5 courtyards / light wells): recessed ribbon glazing between spandrel bands, slab-edge trims, a rhythm of
 // proud piers, chajja sunshades, a parapet with coping, an entrance porch and roof stair heads. One merged mesh,
 // one draw call, ~15k triangles. UNVERIFIED: no ground photo of GDN could be found (Commons had none; vit.ac.in and
-// Mapillary are blocked), so storeys (G+3), finishes, entrance and roof are a restrained VIT-block treatment.
+// Mapillary are blocked), so finishes, entrance and roof are a restrained VIT-block treatment.
+// 2026-12-25: vit.ac.in's G.D. Naidu Block page (text, no photo; foundation stone 1985, workshop + labs) says "two
+// floors" and lists only Ground and First floor, and OSM's height is 5.1 m: storeys cut from G+3 to G+1. Still no
+// ground photo of GDN found (collegedunia, vit.ac.in galleries and web searches checked).
 import { prism } from './kit.js';
 
 // Finishes: inferred, no GDN photo. Cream/off-white render follows the campus vocabulary seen in Commons
@@ -16,7 +19,7 @@ const STEP = '#c7bba5';  // = palette.steps
 const TANK = '#5c5f63';  // black PVC water tank
 const GLASS = '#4e5b66'; // = palette.glass, so a future night-window change can find it
 
-const N = 4, FH = 3.6, SILL = 1.0, HEAD = 2.9; // storeys (G+3), floor height, window sill / head above each floor
+const N = 2, FH = 3.6, SILL = 1.0, HEAD = 2.9; // storeys (G+1: vit.ac.in), floor height, window sill / head above each floor
 
 // Move every vertex of a ring by d metres toward the ring's own interior (negative: outward). Miter joins.
 function offset(r, d) {

@@ -5,7 +5,11 @@
 // piers, a parapet, rooftop stair/lift cores and water tanks, and porte-cochere canopies where the OSM driveways meet
 // the walls. One merged geometry, one draw call, the shared material.
 //
-// UNVERIFIED: no ground-level photo of PRP was found (see the PHOTOS note at the end). The finish follows the
+// UNVERIFIED: no ground-level photo of PRP was found (see the PHOTOS note at the end).
+// 2026-12-25 (found, NOT yet applied): collegedunia "Academic_Block2.jpg" (the courtyard: white blocks with slate-grey
+// cladding frames, the C-block hub with a large clock and "Pearl Research Park" lettering, a white colonnade) and
+// "Academic_Block4.jpg" (D-block: blue-tinted window groups, grey louvre screens, a tall white-column pergola porch,
+// "VAIAL" sign), and vit.ac.in's aerial render "Pearlblock-opti.webp" (faceted blocks with green roofs). G+7 (vit.ac.in). The finish follows the
 // vocabulary of VIT's newer blocks seen in "S-MH and T-MH VIT, Vellore Campus.jpg" (Wikimedia Commons, 2025):
 // off-white walls with warm tan vertical bands and large grey-glass ground floors.
 const C = {

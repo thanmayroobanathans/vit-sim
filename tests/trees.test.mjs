@@ -31,3 +31,31 @@ test('species mix follows the setting', () => {
   assert.ok(tally('road')[4] > 0);
   assert.equal(pickSpecies('nowhere', 0.1), 0);
 });
+
+import { readFileSync } from 'node:fs';
+import { ATLAS, TILES, TILE, TILE_MEAN, tileUV, encodeTint, decodeTint } from '../src/trees-lod.js';
+
+test('atlas tiles fit the atlas, never overlap, and match the baker (tools/bake_leaves.py)', () => {
+  for (const [n, x, y, w, h] of TILES) assert.ok(x >= 0 && y >= 0 && x + w <= ATLAS.w && y + h <= ATLAS.h, n);
+  for (const a of TILES) for (const b of TILES) if (a !== b)
+    assert.ok(a[1] + a[3] <= b[1] || b[1] + b[3] <= a[1] || a[2] + a[4] <= b[2] || b[2] + b[4] <= a[2], `${a[0]} overlaps ${b[0]}`);
+  const py = readFileSync(new URL('../tools/bake_leaves.py', import.meta.url), 'utf8');
+  for (const [n, x, y, w, h] of TILES) assert.ok(py.includes(`'${n}': (${x}, ${y}, ${w}, ${h})`), `${n} differs in the baker`);
+  assert.ok(py.includes(`W, H, SS = ${ATLAS.w}, ${ATLAS.h},`));
+  for (const [n] of TILES) assert.equal(TILE_MEAN[n].length, 3, n);
+  assert.ok(TILE.canopy < TILE.palm && TILE.palm < TILE.bark && TILE.bark === TILES.length - 1); // wrapping tiles last
+});
+
+test('tile uv rectangles follow flipY (image top is v = 1)', () => {
+  assert.deepEqual(tileUV(TILES[TILE.neem]), [0, 0.5, 0.25, 0.5]);
+  assert.deepEqual(tileUV(TILES[TILE.bark]), [0.75, 0, 0.25, 0.25]);
+  for (const t of TILES) { const [u, v, du, dv] = tileUV(t); assert.ok(u >= 0 && v >= 0 && u + du <= 1 && v + dv <= 1); }
+});
+
+test('instance tint and flowering state survive the round trip', () => {
+  for (const tint of [[1, 1, 1], [0.55, 1.4, 0.8], [1.9, 0.6, 1.2]]) for (const flower of [0, 1, 2]) {
+    const d = decodeTint(encodeTint(tint, flower));
+    assert.equal(d.flower, flower);
+    d.tint.forEach((c, i) => assert.ok(Math.abs(c - tint[i]) < 1e-9));
+  }
+});

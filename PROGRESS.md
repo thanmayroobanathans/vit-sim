@@ -3,6 +3,37 @@
 Source of truth between sessions (this VM's files don't persist). A fresh session continues from:
 "Continue the VIT simulator from PROGRESS.md". Read `DESIGN.md` first, then this file top to bottom.
 
+## Status (2026-12-25, v0.8)
+
+- **v0.8: "every detail realistic"**, built by six parallel agents from real photos (vit.ac.in campus pages,
+  Wikipedia/Commons, collegedunia), each reviewed by the main session. 
+  - **Hostels** (src/landmarks/hostel.js, tests/hostel.test.mjs): one parametric builder, 33 blocks, 9 facade
+    families matched to photos (M by its lettering; Q brick-red bands; R 19 storeys; F Ramanujan; C Tagore; H/J X-plan;
+    Mother Teresa/Jhansi Rani round glazed tower; ladies' G/H towers), porte-cochère over a real interior door,
+    LOD beyond 260 m. Ladies' group identified by position only (no source names it). OSM heights kept even where
+    photos show more storeys (Suu Kyi, Mother Teresa, Jhansi Rani). Sets building.arch='hostel' for interiors.
+  - **Civic** (library.js, maingate.js, anna.js rewritten, lettering.js + tools/bake_lettering.py): Periyar EVR
+    Central Library (4 storeys, ribbon glazing, slit-window towers, lettered canopy); Main Gate monolith ("VIT
+    UNIVERSITY" / "VELLORE INSTITUTE OF TECHNOLOGY", no emblem) with pylons, booth, booms; Anna Auditorium front with
+    English + Tamil fascia. Library glass should be near-black tint (renders sky-blue). 3A Gate: no photos.
+  - **Academic** (sjt.js, smv.js rewritten; mb.js, tt.js, gdn.js corrected; signs.js pixel lettering): SJT grey
+    centre bay + bronze letters, roof pergolas, porte-cochère = footprint ms648 (interiors skip it: NO_ROOMS);
+    MB is the "Dr. M.G.R. Block" (canopy, arches, flag); SMV G+2 with porch and roof sign; TT terrace parapets;
+    GDN G+1 (vit.ac.in). PRP and MGB photos found but not applied yet. signs.js overlaps lettering.js (merge later).
+  - **Trees** (trees.js rewritten, tools/bake_leaves.py, data/tex/1024/leaves.webp 189 KB): alpha-tested leaf cards
+    from a generated atlas per species, crown-tile blobs for mid/far tiers, wind and flutter, red/yellow flowering
+    crowns; leaf-shaped shadows via twin depth/normal meshes during override passes. Cost +1%.
+  - **Life** (life.js, life-core.js, tests/life.test.mjs): up to 620 students (200 on Low) by hour of day, campus
+    buses with stops, battery cabs, autos and traffic on the gate road, 1,202 two-wheeler and 1,238 bicycle slots
+    (hostel stands fill at night), 10 instanced draw calls; vehicles stop for the player. extras.update now gets the
+    hour. Limits: OSM roads are mostly dead ends; vehicles don't brake for pedestrians; cyclists don't pedal.
+  - **Details** (details.js, detail-plan.js, buildings.js): rooftop solar tables (~13 deg, south), tanks, stair
+    rooms, cooling towers; chajja bands and window AC units; kerbs (black-white near junctions), centre lines,
+    zebras and striped breakers near major blocks, red paver footpaths; cells stream near the camera (Low 260 m,
+    High 550 m, Ultra 800 m). Missing: covered walkways, rooftop pipes.
+- Open: the remaining blocks without photos (rear faces, courtyards, most hostels), PRP/MGB photo pass, a
+  lettering merge, High frame cost re-measure on a real GPU (spawn ~290 calls / ~1M tris incl. shadow pass).
+
 ## Status (2026-12-24, v0.7)
 
 - **v0.7 shipped**: realistic look (default; Settings > Look > Painted brings back the two-tone style), Ultra preset,

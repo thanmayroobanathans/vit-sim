@@ -1,104 +1,91 @@
-// landmarks/anna.js: Anna Auditorium (OSM w1548342976), the auditorium north of the main road, opposite MB.
+// landmarks/anna.js: Anna Auditorium (OSM w1548342976), north of the road opposite MB; CS Hall abuts its north wall.
+// Rebuilt from photos (2026-12-24); the earlier photo-less version (arched lobby, 15 m fly tower) is gone.
 //
-// UNVERIFIED: no ground-level photo of Anna Auditorium could be found or viewed (Commons searches for "Anna
-// Auditorium" returned 0 files; Wikimedia then rate-limited this machine). This is a restrained VIT treatment over the
-// real footprint, borrowing the campus vocabulary from photos of neighbouring VIT Vellore blocks that WERE viewed:
-//   "File:VIT main building.jpg" (MB, across the road): off-white render, round-arched tall glazing in deep niches,
-//     flat parapet roofs, a low raised attic over the entrance.
-//   "File:Vituniversity.jpg" (main gate plaza): off-white square towers, flat tops, plain cream walls.
-// Inferred (no photo): everything specific to this building. The entrance faces south (the OSM footway and the main
-// road run along that side, MB and the gate lie that way; CS Hall abuts the north wall), so the south face gets a deep
-// colonnaded porch, an arched glazed lobby wall and a name band; the hall is a windowless pilastered box with exit
-// doors and high slit windows; a stage fly tower at the north end reaches the OSM height (15.3 m).
-// One merged geometry, one draw call with the shared material.
+// Photos viewed, what each set:
+// - vit.ac.in "Anna-Audi-1-scaled.jpg" (2560x1920, 2020-12-15, EXIF GPS 12°58'10"N 79°09'20"E = in front of the south
+//   face, square-on): a long low front, plain cream render; square piers standing just proud of the wall every ~4 m;
+//   a deep flat canopy whose soffit runs the full width at about 5 m; a tall plain fascia above it with faint panel
+//   joints and "ANNA AUDITORIUM" in dark serif capitals right of the door; a timber double door raised ~1.5 m; round
+//   laterite-rubble planters, a long bed with a red kerb, red and grey chequered paver walk.
+// - collegedunia "ANNA-Auditorium1.jpg" (729x486; refs/img 007 is the same photo small; from the east end, looking
+//   west along the front): the fascia lettered "ANNA AUDITORIUM அண்ணா அரங்கம்" (Tamil right of the English), the
+//   door reached by a straight flight running along the wall from the west, with a solid sloped parapet, ending in a
+//   landing walled on its front; the canopy ends square at the corner.
+// - vit.ac.in "IMG_20201215_120358" (interior): a flat-floored hall about 7-8 m high with a stage at the north end.
+// Not modelled from photos: no higher hall roof shows above the fascia in the square-on photo, so the hall roof is kept
+// low (8.6 m) behind the front; the OSM 15.3 m is used only by a modest stage house at the north end (inferred). The
+// side and back walls, their exit doors (placed where interiors.js opens its doorways) and the roof are inferred.
+// Walls stand on the footprint, so the canopy projects 2.2 m beyond it over the garden. One merged mesh, one draw call.
+import { textGeometry, textWidth } from './lettering.js';
+
+const C = {
+  wall: '#ebe4cc', fascia: '#ede8d8', joint: '#cfc8b4', soffit: '#d6cfb8', pier: '#efe9d6', plinth: '#9a9282',
+  roof: '#bdb5a5', door: '#6b4a2e', frame: '#4b3a2a', stair: '#e6e0cf', letter: '#3b3a38', step: '#c9c2b0',
+  laterite: '#9a5a3c', shrub: '#4d6d2c', palm: '#5f7f35', kerb: '#b34a3a', bed: '#5e7a34',
+};
+const X0 = 573.95, X1 = 613.75, Z0 = 198.3, Z1 = 233.85;  // the footprint (an axis-aligned 39.8 x 35.6 m box)
+const SOFF = 5.0, FTOP = 7.0, OUT = 2.2, HALL = 8.6, STAGE = 11.4, DOORX = 593.85, LAND = 1.5;
+
 export default function anna({ THREE, building, palette, paint, mergeGeometries, material }) {
-  const C = {
-    wall: '#ece4d4',   // off-white render: "VIT main building.jpg" / "Vituniversity.jpg"
-    trim: '#f7f2e8',   // brighter columns, cornices, pilasters: same photos
-    plinth: '#b9ab92', roof: '#bdb3a2', steps: '#c9bfae',
-    glass: palette.glass, // kept at palette.glass so a shared night-window change can find it
-    door: '#5e4b3a',   // inferred: timber exit doors
-    sign: '#6f5d4b',   // inferred: bronze-toned name board over the porch
-    soffit: '#d8cdb8',
-  };
-  const [x0, z0, x1, z1] = building.box, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
-  const hw = (x1 - x0) / 2, hd = (z1 - z0) / 2, H = building.h;
-  const parts = [], add = (g, col) => parts.push(paint(g, col));
-  // box by extents (local metres; +z is south, the entrance side)
-  const bx = (xa, xb, ya, yb, za, zb, col) =>
-    add(new THREE.BoxGeometry(xb - xa, yb - ya, zb - za).translate((xa + xb) / 2, (ya + yb) / 2, (za + zb) / 2), col);
+  const parts = [], add = (g, col) => parts.push(paint(g.index ? g.toNonIndexed() : g, col));
+  const box = (x0, x1, y0, y1, z0, z1, col) => add(new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0).translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), col);
+  const ZF = Z1 + OUT; // fascia face
 
-  const F = 0.6, roofY = 12.4, parY = 13.4, porch = 5.2, zf = hd - porch; // floor, hall roof, parapet top, lobby wall z
-  const t = 0.35; // pilaster / parapet depth
-
-  // plinth (sunk 0.5 m) and entrance steps along the porch
-  bx(-hw, hw, -0.5, F, -hd, hd, C.plinth);
-  bx(-12, 12, -0.5, 0.4, hd, hd + 0.45, C.steps);
-  bx(-12, 12, -0.5, 0.2, hd + 0.45, hd + 0.9, C.steps);
-
-  // hall: walls set t inside the footprint so pilasters and parapets land on its edge
-  bx(-hw + t, hw - t, F, roofY, -hd + t, zf - 0.6, C.wall);
-  bx(-hw + t, hw - t, roofY, roofY + 0.12, -hd + t, zf - 0.6, C.roof);
-  // parapet round the hall roof (front edge is the porch attic, below)
-  bx(-hw, hw, roofY - 0.3, parY, -hd, -hd + t, C.trim);
-  bx(-hw, -hw + t, roofY - 0.3, parY, -hd + t, zf, C.trim);
-  bx(hw - t, hw, roofY - 0.3, parY, -hd + t, zf, C.trim);
-
-  // side walls: pilasters, high slit windows and exit doors per bay (east and west)
-  const bays = 6, bz0 = -hd + 1.2, bz1 = zf - 1.2, bw = (bz1 - bz0) / bays;
-  for (const s of [-1, 1]) {
-    const xo = s * hw, xi = s * (hw - t), xg = s * (hw - t + 0.04);
-    for (let i = 0; i <= bays; i++) {
-      const z = bz0 + i * bw;
-      bx(Math.min(xo, xi), Math.max(xo, xi), F, roofY - 0.3, z - 0.45, z + 0.45, C.trim);
-    }
-    for (let i = 0; i < bays; i++) {
-      const zc = bz0 + (i + 0.5) * bw;
-      bx(Math.min(xi, xg), Math.max(xi, xg), 7.6, 10.8, zc - 0.7, zc + 0.7, C.glass);
-      if (i % 2) bx(Math.min(xi, xg), Math.max(xi, xg), F, F + 2.4, zc - 1.0, zc + 1.0, C.door);
-    }
+  // ---- the hall and the front block
+  box(X0, X1, -0.6, 0.35, Z0, Z1, C.plinth);
+  box(X0 + 0.02, X1 - 0.02, 0.35, FTOP - 0.3, Z1 - 6, Z1, C.wall);          // front block (lobby)
+  box(X0, X1, 0.35, HALL, Z0, Z1 - 6, C.wall);                              // hall
+  box(X0 - 0.12, X1 + 0.12, HALL, HALL + 0.22, Z0 - 0.12, Z1 - 5.88, C.fascia); // hall coping
+  box(X0 + 0.3, X1 - 0.3, HALL - 0.1, HALL + 0.05, Z0 + 0.3, Z1 - 6.3, C.roof);
+  box(582, 606, HALL, STAGE, Z0, Z0 + 9.5, C.wall);                         // stage house (inferred)
+  box(581.85, 606.15, STAGE, STAGE + 0.2, Z0 - 0.15, Z0 + 9.65, C.fascia);
+  box(X0 + 0.3, X1 - 0.3, FTOP - 0.35, FTOP - 0.25, Z1 - 5.7, Z1, C.roof);   // front block roof, inside the fascia
+  // pilasters and high louvred slits along the hall's sides; exit doors where interiors.js opens its doorways
+  for (const [xw, s] of [[X0, -1], [X1, 1]]) {
+    const xo = xw + s * 0.25, xa = Math.min(xw, xo), xb = Math.max(xw, xo);
+    const dz = 216.6; // doorway centre (both sides): no pilaster in front of it
+    for (let z = Z0 + 2; z < Z1 - 6; z += 5.2) if (Math.abs(z - dz) > 1.6) box(xa, xb, 0.35, HALL, z - 0.35, z + 0.35, C.pier);
+    for (let z = Z0 + 4.6; z < Z1 - 8; z += 5.2) box(Math.min(xw, xw + s * 0.03), Math.max(xw, xw + s * 0.03), 5.6, 7.4, z - 0.6, z + 0.6, '#7b7a72');
+    const xh = xw + s * 1.3;
+    box(Math.min(xw, xh), Math.max(xw, xh), 2.7, 2.95, dz - 1.6, dz + 1.6, C.soffit); // hood over the exit door
+    box(Math.min(xh, xh - s * 0.12), Math.max(xh, xh - s * 0.12), 2.95, 3.2, dz - 1.6, dz + 1.6, C.fascia);
   }
-
-  // stage fly tower over the north end, reaching the OSM height
-  const ft = H - 0.9;
-  bx(-12, 12, roofY, ft, -hd + t, -hd + 11, C.wall);
-  bx(-12.25, 12.25, ft, H, -hd + t - 0.25, -hd + 11.25, C.trim);
-  bx(-12.1, 12.1, parY + 0.2, parY + 0.5, -hd + t - 0.1, -hd + 11.1, C.trim);
-  bx(-11.7, 11.7, ft, ft + 0.6, -hd + t + 0.3, -hd + 10.7, C.roof);
-
-  // lobby wall behind the porch: five round-arched glazed openings (MB vocabulary), glass set just behind it
-  const lw = 2 * (hw - t), lh = 10.2 - F, n = 5, step = lw / n, r = 1.35, spring = 6.6;
-  const shape = new THREE.Shape(); shape.moveTo(-lw / 2, 0); shape.lineTo(lw / 2, 0); shape.lineTo(lw / 2, lh); shape.lineTo(-lw / 2, lh); shape.closePath();
-  for (let i = 0; i < n; i++) {
-    const xc = -lw / 2 + (i + 0.5) * step, rr = i === 2 ? r * 1.3 : r, sp = i === 2 ? spring + 0.4 : spring, p = new THREE.Path();
-    p.moveTo(xc - rr, 0.01); p.lineTo(xc + rr, 0.01);
-    for (let k = 0; k <= 10; k++) { const a = (k / 10) * Math.PI; p.lineTo(xc + Math.cos(a) * rr, sp + Math.sin(a) * rr); }
-    p.closePath(); shape.holes.push(p);
+  // the canopy: soffit slab, the tall lettered fascia with its end returns and panel joints
+  box(X0 - 0.2, X1 + 0.2, SOFF, SOFF + 0.25, Z1, ZF - 0.05, C.soffit);
+  box(X0 - 0.2, X1 + 0.2, SOFF - 0.05, FTOP, ZF - 0.3, ZF, C.fascia);
+  for (const x of [X0 - 0.2, X1 - 0.1]) box(x, x + 0.3, SOFF - 0.05, FTOP, Z1 - 0.2, ZF, C.fascia);
+  box(X0 - 0.1, X1 + 0.1, FTOP - 0.35, FTOP - 0.25, Z1, ZF - 0.3, C.roof); // canopy roof
+  for (let x = X0 + 2.4; x < X1; x += 2.45) box(x - 0.012, x + 0.012, SOFF + 0.1, FTOP - 0.05, ZF, ZF + 0.005, C.joint);
+  const lettering = (key, x, y, cap) => add(textGeometry(THREE, key, cap).translate(x, y, ZF + 0.02), C.letter);
+  const capEn = 0.5, wEn = textWidth('anna', capEn), hTa = capEn * 26 / 18, wTa = textWidth('anna_ta', hTa);
+  const xEn = DOORX + 1.9;                                   // right of the door, as in the square-on photo
+  lettering('anna', xEn, 6.0, capEn);
+  lettering('anna_ta', xEn + wEn / 2 + 1.2 + wTa / 2, 6.0, hTa);
+  // square piers proud of the wall, carrying the soffit line
+  for (let i = 0; i < 10; i++) { const x = X0 + 1.05 + i * (X1 - X0 - 2.1) / 9; box(x - 0.35, x + 0.35, -0.4, SOFF, Z1, Z1 + 0.45, C.pier); }
+  box(X0, X1, 0.35, 0.55, Z1, Z1 + 0.03, C.plinth);
+  // the raised timber door, its landing and the flight along the wall from the west, with solid parapets
+  box(DOORX - 1.25, DOORX + 1.25, LAND, LAND + 2.75, Z1, Z1 + 0.04, C.frame);
+  box(DOORX - 1.1, DOORX + 1.1, LAND, LAND + 2.6, Z1 + 0.04, Z1 + 0.07, C.door);
+  box(DOORX - 0.03, DOORX + 0.03, LAND, LAND + 2.6, Z1 + 0.07, Z1 + 0.09, C.frame);
+  box(DOORX - 1.9, DOORX + 1.85, -0.4, LAND, Z1, Z1 + 1.55, C.step);                 // landing
+  box(DOORX - 1.9, DOORX + 1.85, -0.4, LAND + 1.0, Z1 + 1.55, Z1 + 1.75, C.stair);   // its front parapet
+  box(DOORX + 1.65, DOORX + 1.85, -0.4, LAND + 1.0, Z1 + 0.45, Z1 + 1.55, C.stair);
+  const n = 10, run = 0.32, xs = DOORX - 1.9 - n * run;                                // the flight rises eastward
+  for (let j = 0; j < n; j++) box(xs + j * run, xs + (j + 1) * run, -0.4, (j + 1) * LAND / n, Z1, Z1 + 1.4, C.step);
+  const par = new THREE.Shape([new THREE.Vector2(xs - 0.2, -0.4), new THREE.Vector2(DOORX - 1.9, -0.4),
+    new THREE.Vector2(DOORX - 1.9, LAND + 1.0), new THREE.Vector2(xs - 0.2, 1.0)]);
+  add(new THREE.ExtrudeGeometry(par, { depth: 0.2, bevelEnabled: false }).translate(0, 0, Z1 + 1.4), C.stair);
+  // garden: round laterite planters with shrubs and palms, the long bed with the red kerb (photo 2020)
+  for (const x of [577.5, 580.5, 583.5, 586.5, 600.5, 604, 607.5, 611]) {
+    add(new THREE.CylinderGeometry(0.62, 0.68, 0.7, 8).translate(x, 0.2, Z1 + 3.4), C.laterite);
+    add(new THREE.DodecahedronGeometry(0.75, 0).scale(1, 1.15, 1).translate(x, 1.25, Z1 + 3.4), x > 600 ? C.palm : C.shrub);
   }
-  add(new THREE.ExtrudeGeometry(shape, { depth: 0.45, bevelEnabled: false, curveSegments: 1 }).translate(0, F, zf - 0.45), C.wall);
-  bx(-hw + t, hw - t, F, 10.2, zf - 0.6, zf - 0.5, C.glass);
-  for (let i = 0; i < n; i++) { const xc = -lw / 2 + (i + 0.5) * step, rr = i === 2 ? r * 1.3 : r, sp = i === 2 ? spring + 0.4 : spring;
-    bx(xc - rr, xc + rr, F + sp - 0.15, F + sp + 0.15, zf - 0.5, zf - 0.42, C.trim);   // transom at the arch spring
-    bx(xc - 0.08, xc + 0.08, F, F + sp, zf - 0.5, zf - 0.42, C.trim); }               // centre mullion
-  bx(-hw + t, hw - t, 10.2, roofY, zf - 0.6, zf, C.wall);
+  box(587.5, 607.5, -0.3, 0.32, Z1 + 4.6, Z1 + 6.6, C.kerb);
+  box(587.7, 607.3, 0.32, 0.38, Z1 + 4.8, Z1 + 6.4, C.bed);
 
-  // porch: end piers, eight square piers, a deep entablature with the name band, and a raised attic in the middle
-  bx(-hw, -hw + 2.2, F, roofY, zf, hd, C.wall);
-  bx(hw - 2.2, hw, F, roofY, zf, hd, C.wall);
-  const cols = 8, cs = (2 * hw - 6) / (cols - 1);
-  for (let i = 0; i < cols; i++)
-    bx(-hw + 3 + i * cs - 0.5, -hw + 3 + i * cs + 0.5, F, 10.3, hd - 1.5, hd - 0.5, C.trim); // square piers, as MB's
-  bx(-hw + 2.2, hw - 2.2, 10.0, 10.3, zf, hd - 0.2, C.soffit);          // porch ceiling, seen from below
-  bx(-hw, hw, 10.3, parY, zf, hd, C.wall);                               // entablature
-  bx(-hw - 0.15, hw + 0.15, parY - 0.35, parY, zf - 0.15, hd + 0.15, C.trim); // cornice
-  bx(-hw - 0.1, hw + 0.1, 10.3, 10.6, zf, hd + 0.1, C.trim);             // architrave line
-  bx(-7, 7, 11.3, 12.3, hd, hd + 0.06, C.sign);                         // name board
-  bx(-10, 10, parY, H - 0.3, hd - 2.0, hd, C.wall);                     // raised attic over the entrance
-  bx(-10.2, 10.2, H - 0.3, H, hd - 2.2, hd + 0.15, C.trim);
-
-  const geo = mergeGeometries(parts.map(g => (g.index ? g.toNonIndexed() : g).deleteAttribute('uv')));
-  geo.computeVertexNormals();
+  const geo = mergeGeometries(parts.map(g => { if (g.attributes.uv) g.deleteAttribute('uv'); return g; }));
   const mesh = new THREE.Mesh(geo, material);
-  mesh.position.set(cx, building.base, cz);
+  mesh.position.set(0, building.base, 0);
   return mesh;
 }

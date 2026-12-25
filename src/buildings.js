@@ -8,10 +8,14 @@
 //   ShaderMaterial. The shader draws windows, floor lines, a base course and a cornice band from per-vertex attributes
 //   (no textures, no extra geometry), and fades the detail out with distance before it can shimmer.
 // - Landmark ids (src/landmarks/) are skipped here; they still collide via their footprint.
+// - Roof plant from detail-plan.js: stair/lift rooms are merged into the chunks here (massing that reads from afar);
+//   tanks, PV tables, AC units, sunshades and pipes are built by details.js in its own LOD cells from the same plan,
+//   which is stored on each record (rec.roofPlan, rec.fac) so the two always agree.
 import * as THREE from 'three';
 import { U, LIGHT, FOG, DETAIL, palette } from './look.js';
-import { toPts, hash, area, Grid } from './geom.js';
+import { toPts, hash, area, inside, Grid } from './geom.js';
 import { archetype } from './style.js';
+import { roofPlan, CHAJJA_SEED } from './detail-plan.js';
 
 const CHUNK = 250;
 const SMALL = new Set(['house', 'detached', 'semidetached_house', 'terrace', 'bungalow', 'shed', 'garage', 'hut', 'cabin']);
@@ -68,11 +72,24 @@ function walls(B, r, y0, y1, base, top, col, kind, style) {
   }
 }
 
-function cap(B, rings, y, col) {
+// fac [1, 0] marks a terracotta-tiled roof (the shader draws the tile joints)
+function cap(B, rings, y, col, fac = []) {
   const V = THREE.Vector2, contour = rings[0].map(p => new V(p[0], p[1])), holes = rings.slice(1).map(r => r.map(p => new V(p[0], p[1])));
   const all = [contour, ...holes].flat();
-  for (const f of THREE.ShapeUtils.triangulateShape(contour, holes)) B.tri(f.map(i => [[all[i].x, y, all[i].y]]), [0, 1, 0], col);
+  for (const f of THREE.ShapeUtils.triangulateShape(contour, holes)) B.tri(f.map(i => [[all[i].x, y, all[i].y]]), [0, 1, 0], col, fac);
 }
+
+// Stair and lift rooms ("mumties") on a flat roof: plain walls and a slab, from the roof plan.
+function stairRooms(B, plan, top, base, wallCol, roofCol) {
+  for (const s of plan.stairs) {
+    const hl = s.L / 2, hw = s.W / 2, vx = -s.uz, vz = s.ux;
+    let r = [[-hl, -hw], [hl, -hw], [hl, hw], [-hl, hw]].map(([a, b]) => [s.x + s.ux * a + vx * b, s.z + s.uz * a + vz * b]);
+    if (area(r) < 0) r = r.reverse(); // the orientation outward() expects
+    walls(B, r, top - 0.05, top + s.H, base, 0, wallCol, 2, NO_STYLE);
+    cap(B, [r], top + s.H, roofCol);
+  }
+}
+const TILE = '#a7624b', COATED = '#d7d3cb'; // campus roofs: terracotta weathering tiles or white coating (refs 021, 056)
 
 // Minimum-area rectangle over the convex hull edges: [cx, cz, ux, uz (long axis), L, W].
 function obb(r) {
@@ -119,8 +136,9 @@ function pitchedRoof(B, box, shape, eave, rise, wallCol, roofCol, base) {
 // styles: data/vit-style.json ({ archetypes: { name: { wall, trim, roof } }, buildings: { osmId: {...} } }).
 export function buildBuildings(data, heightAt, skip = new Set(), styles = {}) {
   const chunks = new Map(), grid = new Grid(16), records = [];
-  let extruded = 0;
+  let extruded = 0, stairs = 0;
   const hsl = {};
+  const campusRings = (data.areas || []).filter(a => a.k === 'campus').flatMap(a => a.rings.map(toPts));
   for (const b of data.buildings) {
     const rings = b.rings.map(toPts), outer = rings[0];
     // level pad: median ground along the outline (sampled every ~4 m)
@@ -133,13 +151,15 @@ export function buildBuildings(data, heightAt, skip = new Set(), styles = {}) {
     const base = g[g.length >> 1], foot = g[0] - 0.6, top = base + b.h;
     let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
     for (const [x, z] of outer) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); }
-    const arch = archetype({ kind: b.kind, name: b.name, area: Math.abs(area(outer)) });
+    const A = Math.abs(area(outer)), arch = archetype({ kind: b.kind, name: b.name, area: A });
     const st = { ...palette, ...styles.archetypes?.[arch], ...styles.buildings?.[b.id] };
-    const rec = { id: b.id, name: b.name, rings, base, top, h: b.h, box: [x0, z0, x1, z1], arch };
+    let cx = 0, cz = 0; for (const [x, z] of outer) { cx += x; cz += z; }
+    const campus = campusRings.length > 0 && inside(campusRings, cx / outer.length, cz / outer.length);
+    const rec = { id: b.id, name: b.name, rings, base, top, h: b.h, box: [x0, z0, x1, z1], arch, area: A, kind: b.kind || '', campus, extruded: false };
     records.push(rec);
     grid.add(rec, x0, z0, x1, z1);
     if (skip.has(b.id)) continue;
-    extruded++;
+    extruded++; rec.extruded = true;
 
     const key = `${Math.floor((x0 + x1) / 2 / CHUNK)},${Math.floor((z0 + z1) / 2 / CHUNK)}`;
     if (!chunks.has(key)) chunks.set(key, new Batch());
@@ -152,20 +172,31 @@ export function buildBuildings(data, heightAt, skip = new Set(), styles = {}) {
     const ww = small ? 1.0 : 1.2 + hash(b.id + 'w') * 0.8, style = [fh, ww, ww + (small ? 1.8 : 1.1 + hash(b.id + 'b') * 1.4), 0];
 
     const box = b.roof ? obb(outer) : null;
-    const pitched = box && rings.length === 1 && area(outer) / box[6] > 0.72;
+    const pitched = box && rings.length === 1 && area(outer) / box[6] > 0.72, flat = !pitched && A > 80;
+    // what details.js needs to line its sunshades, AC units and pipes up with this shader's windows
+    rec.fac = { fh, ww, bay: style[2], seed: j, small, wall, topV: 0, chajja: j < CHAJJA_SEED };
+    rec.flat = flat; rec.pitched = !!pitched;
+    rec.roofPlan = pitched ? null : roofPlan({ id: b.id, rings, h: b.h, area: A, flat, pitched: false, kind: b.kind || '', campus, arch });
+    // campus flat roofs: older blocks weathering-tiled, newer ones white-coated (refs 021, 056); elsewhere concrete
+    const tiled = campus && flat && hash(b.id + 'roof') < 0.42;
+    const roofCol = campus && flat ? rgb(tiled ? TILE : COATED, 0.93 + j * 0.12) : rgb(st.roof, 0.94 + j * 0.12);
     if (pitched) {
       const rise = Math.min(box[5] / 2 * Math.tan(THREE.MathUtils.degToRad(small ? 35 : 28)), b.h * 0.45), eave = top - rise;
+      rec.fac.topV = eave - base;
       for (const r of rings) walls(B, r, foot, eave, base, eave - base, wall, facade, style);
       pitchedRoof(B, box, b.roof, eave, rise, wall, rgb(palette.roofPitched, 0.92 + j * 0.16), base);
-    } else if (area(outer) > 80) { // flat roof with a 0.7 m parapet
+    } else if (flat) { // flat roof with a 0.7 m parapet
       const par = top + 0.7, trim = rgb(st.trim), ins = rings.map(r => inset(r, 0.3));
+      rec.fac.topV = par - base;
       for (const r of rings) walls(B, r, foot, par, base, par - base, wall, facade, style);
       for (const r of ins) walls(B, [...r].reverse(), top, par, base, 0, trim, 2, NO_STYLE); // inner face, facing the roof
       rings.forEach((r, k) => { const s = ins[k]; // parapet top
         for (let i = 0; i < r.length; i++) { const n = (i + 1) % r.length;
           B.quad([[r[i][0], par, r[i][1]]], [[r[n][0], par, r[n][1]]], [[s[n][0], par, s[n][1]]], [[s[i][0], par, s[i][1]]], [0, 1, 0], trim); } });
-      cap(B, ins, top, rgb(st.roof, 0.94 + j * 0.12));
+      cap(B, ins, top, roofCol, tiled ? [1, 0] : []);
+      const t0 = B.P.length; stairRooms(B, rec.roofPlan, top, base, wall, rgb(st.roof, 0.94 + j * 0.12)); stairs += (B.P.length - t0) / 9;
     } else {
+      rec.fac.topV = top - base;
       for (const r of rings) walls(B, r, foot, top, base, top - base, wall, facade, style);
       cap(B, rings, top, rgb(st.roof));
     }
@@ -174,7 +205,7 @@ export function buildBuildings(data, heightAt, skip = new Set(), styles = {}) {
   const material = buildingMaterial(), group = new THREE.Group();
   let triangles = 0;
   for (const B of chunks.values()) { const m = B.mesh(material); triangles += B.P.length / 9; group.add(m); }
-  return { group, grid, records, material, stats: { buildings: extruded, chunks: chunks.size, drawCalls: chunks.size, triangles } };
+  return { group, grid, records, material, stats: { buildings: extruded, chunks: chunks.size, drawCalls: chunks.size, triangles, stairTriangles: stairs } };
 }
 
 // The ONE material for every extruded building. Restyle the facade here (window shapes, bands, glass) or add more
@@ -210,10 +241,19 @@ function buildingMaterial() {
             vec2 q = abs(vec2(cx, fy - fh * 0.3 - wh * 0.5)) - vec2(ww, wh) * 0.5;
             float d = max(q.x, q.y), on = step(0.0, u) * step(u, span) * step(0.6, v) * step(v, top - 0.9);
             float glass = (1.0 - smoothstep(-fw, fw, d)) * on, frame = (1.0 - smoothstep(-fw, fw, d - 0.1)) * on - glass;
+            // the soft shade under each window row's chajja (details.js models the slab itself near the camera);
+            // same rule as detail-plan.js facadePlan: seed < CHAJJA_SEED, rows whose window fits under the top
+            float sh = 1.0;
+            if ((kind - 1.0) * 2.5 < ${CHAJJA_SEED.toFixed(3)}) {
+              float below = fh * 0.82 + 0.12 - fy;
+              float band = (1.0 - smoothstep(0.0, 0.6, below)) * step(0.0, below) * step(fl * fh + fh * 0.82, top - 0.9)
+                         * step(-0.25, u) * step(u, span + 0.25) * step(0.6, v);
+              sh = 1.0 - 0.22 * band * (1.0 - smoothstep(0.25, 0.7, fw)) - 0.025 * smoothstep(0.25, 0.7, fw);
+            }
             vec3 g = mix(uGlass, uSkyMid, 0.3 * pow(1.0 - abs(dot(n, normalize(cameraPosition - vWorld))), 2.0));
             vec3 near = mix(mix(col, uTrim, frame), g, glass);
             vec3 far = mix(col, uGlass, on * ww * wh / (bay * fh) * 0.8);  // the average a distant facade reads as
-            col = mix(far, near, detail);
+            col = mix(far, near, detail) * sh;
             glassAmt = mix(on * ww * wh / (bay * fh) * 0.8, glass, detail);
             // night: about half the windows lit, chosen per window from the floor, bay and building seed (no sin hash)
             float seed = (kind - 1.0) * 2.5;
@@ -221,6 +261,13 @@ function buildingMaterial() {
             float litNear = glass * step(0.45, pick), litFar = on * ww * wh / (bay * fh) * 0.55;
             emit = uWindow * uNight * mix(litFar, litNear, detail) * 1.4;
           }
+        }
+        if (kind < 0.5 && top > 0.5) { // weathering-tiled roof: 0.3 m tiles in pale joints, a little tint per tile
+          vec2 tq = vWorld.xz / 0.3, tf = abs(fract(tq) - 0.5);
+          float tw = max(fwidth(tq.x), fwidth(tq.y)) + 1e-4, near = 1.0 - smoothstep(0.08, 0.35, tw);
+          float joint = 1.0 - smoothstep(0.035, 0.035 + 1.5 * tw, 0.5 - max(tf.x, tf.y));
+          float tint = fract(floor(tq.x) * 0.6180339 + floor(tq.y) * 0.7548776);
+          col = mix(col, col * vec3(1.35, 1.3, 1.25), joint * near * 0.8) * mix(1.0, 0.9 + 0.2 * tint, near);
         }
         if (uRealism > 0.5) {
           gGloss = glassAmt * 0.95;                                          // glass mirrors the sky and the sun

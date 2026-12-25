@@ -3,6 +3,9 @@
 // (u = local x along it, eastwards; local z across it, southwards), then rotated and placed on the footprint centre.
 // One merged geometry, one draw call, the shared material.
 //
+// 2026-12-25 (found, NOT yet applied): collegedunia "Gandhi-block1_0.jpg" (inauguration day, 2019): deep white
+// cantilevered frames, brick-red perforated jali panels, dark recessed glass, glass-balustrade terraces, wide entrance
+// steps; vit.ac.in: 5 floors (lower ground to second + mezzanine), School of Architecture and Design, IGBC platinum.
 // UNVERIFIED: no ground-level photo of MGB could be found (Wikimedia Commons has none; VIT's site and Mapillary are blocked
 // here), so everything above the footprint is inferred: 5 storeys from the OSM 19 m (a guess, not a tag), a recessed
 // window grid, brick-red end stair towers and central bay, the north (road-side) entrance. The palette is VIT's general

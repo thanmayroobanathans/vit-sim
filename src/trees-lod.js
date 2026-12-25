@@ -40,3 +40,27 @@ export function tierWeight(d, [lo, hi, bLo, bHi]) {
 // The distance window whose trees a tier's instance list must hold: its range plus half bands plus `margin`, the
 // camera travel allowed between two re-sorts.
 export const tierWindow = ([lo, hi, bLo, bHi], margin) => [lo > 0 ? lo - bLo / 2 - margin : -Infinity, hi + bHi / 2 + margin];
+
+// ---- the leaf atlas (data/tex/1024/leaves.webp, drawn by tools/bake_leaves.py: keep both tables the same) ----------
+// Tiles in atlas pixels [x, y, w, h], y down, in the shader's index order. canopy, palm and bark tile (wrap).
+export const ATLAS = { w: 1024, h: 512, file: '1024/leaves.webp' };
+export const TILES = [
+  ['neem', 0, 0, 256, 256], ['rain', 256, 0, 256, 256], ['gulmohar', 512, 0, 256, 256], ['flame', 768, 0, 256, 256],
+  ['ashoka', 0, 256, 256, 256], ['copper', 256, 256, 256, 256], ['canopy', 512, 256, 256, 256],
+  ['palm', 768, 256, 256, 128], ['bark', 768, 384, 256, 128],
+];
+export const TILE = Object.fromEntries(TILES.map(([n], i) => [n, i]));
+// Linear mean colour of each tile's leaves (alpha-weighted, printed by the baker): far crowns are painted with it, so
+// a crown keeps its colour when it cross-fades from leaf cards to a blob.
+export const TILE_MEAN = {
+  neem: [0.0719, 0.1682, 0.0298], rain: [0.0485, 0.1187, 0.0288], gulmohar: [0.1053, 0.2226, 0.0370],
+  flame: [0.2217, 0.0790, 0.0251], ashoka: [0.0310, 0.0936, 0.0246], copper: [0.3157, 0.2062, 0.0154],
+  canopy: [0.5, 0.5, 0.5], palm: [0.1690, 0.2514, 0.0458], bark: [0.5, 0.5, 0.5],
+};
+// A tile's uv rectangle [u0, v0, du, dv] for a texture uploaded with flipY (image top = v 1).
+export function tileUV([, x, y, w, h], A = ATLAS) { return [x / A.w, 1 - (y + h) / A.h, w / A.w, h / A.h]; }
+
+// Per-tree instance colour: the tree's tint as a ratio to its species colour, with the flowering state riding on red
+// (+2 red flowers, +4 yellow). The vertex shader takes it apart the same way.
+export const encodeTint = ([r, g, b], flower = 0) => [r + 2 * flower, g, b];
+export function decodeTint([r, g, b]) { const f = Math.floor(r / 2); return { tint: [r - 2 * f, g, b], flower: f }; }

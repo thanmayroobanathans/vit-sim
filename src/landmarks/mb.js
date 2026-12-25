@@ -1,21 +1,29 @@
 // landmarks/mb.js: MB · Main Building (OSM r14938176), the block that faces the main gate.
 //
+// Officially the Dr. M.G.R. Block (vit.ac.in: basement to third floor; the chancellor's and admissions offices).
 // Plan: the real OSM footprint, a lens-shaped ring of 9-11 m deep ranges round two courtyards, both long faces
 // shallow chevrons, with a 16 m frontispiece projecting toward the gate in the middle of the south face.
-// Sources (Wikimedia Commons, viewed): "File:VIT main building.jpg" (night, from the fountain in the forecourt to the
-//   south; Riviera fest banners on the wings place it at Vellore): three-storey white wings with punched windows and a
-//   flat parapet roof; a taller white frontispiece with three round-arched glazed openings (the middle one larger) set
-//   in deeper arched niches between square columns, stepped corners and a low pediment on top; a deep flat entrance
-//   canopy on square piers in front. Everything else (north side, courtyards, the ground storey behind the trees, the
-//   roof, the canopy's depth) is inferred: same window rhythm all round.
+// Sources viewed:
+// - Wikimedia Commons "File:VIT main building.jpg" (night, from the forecourt fountain): three-storey wings with
+//   punched windows and a flat parapet roof; a taller frontispiece with three round-arched glazed openings (the middle
+//   one larger) in deeper arched niches, stepped corners and a low pediment; a deep flat canopy in front.
+// - collegedunia "MainBuilding.jpg" (3840x2160, day, from the circular forecourt) and "main_building.jpg" (900x600,
+//   close, under the canopy) (2026-12-25): the frontispiece is beige with peach archivolts round the three arches and
+//   round columns between them, the flag on the pediment; the canopy is a trapezoid (wide top, angled ends) with
+//   "Dr.M.G.R BLOCK" in dark letters, on two round fluted columns; the wings are cream with a sunshade over each window.
+// - Esri World Imagery (looked at only): the round forecourt with the fountain is south of the frontispiece.
+// Inferred: the north side, the courtyards, the roof, the canopy's depth, the column count behind the front pair.
 // One merged geometry, one draw call with the shared material.
+import { signRects } from './signs.js';
 export default function mb({ THREE, building, palette, paint, mergeGeometries, material }) {
   const C = {
-    wall: '#eee8db',   // off-white render: "VIT main building.jpg" (floodlit at night, so the tone is approximate)
-    trim: '#f8f4ea',   // brighter pilasters, cornices and canopy: same photo
+    wall: '#ede5d2',   // cream render of the wings (MainBuilding.jpg, overcast)
+    front: '#e9dbc4',  // the frontispiece's beige (MainBuilding.jpg)
+    peach: '#d9a98b',  // archivolts, column capitals and canopy edge (MainBuilding.jpg, main_building.jpg)
+    trim: '#f6f1e6',   // brighter cornices and copings
     glass: palette.glass, // window glass, kept at palette.glass so a shared night-window change can find it
     arch: '#4b5a6c',   // big arched glazing (purple in the photo from festival lighting; blue-grey glass inferred)
-    plinth: '#b9ab92', roof: '#bdb3a2', dark: '#3c3f44',
+    plinth: '#b9ab92', roof: '#bdb3a2', dark: '#3c3f44', letters: '#3a2c22', canopy: '#e6d6c2', pole: '#d8d8d4',
   };
   const parts = [], add = (g, col) => parts.push(paint(g, col));
   const F = 3.9, roofY = 3 * F - 0.1, parTop = 12.6;  // 3 storeys (photo) under a parapet; OSM h 12.3 agrees
@@ -66,7 +74,10 @@ export default function mb({ THREE, building, palette, paint, mergeGeometries, m
     let s = -e;
     for (let k = 0; k < n; k++) { const c = o + (k + 0.5) * bay; slab(a, b, s, c - ww / 2, 0, D + 0.02, 0.9, 2 * F + 2.9, C.wall); s = c + ww / 2; }
     slab(a, b, s, L + e, 0, D + 0.02, 0.9, 2 * F + 2.9, C.wall);
-    slab(a, b, -e - 0.15, L + e + 0.15, -0.15, 0.3, -0.5, 0.5, C.plinth);             // plinth
+    slab(a, b, -e - 0.04, L + e + 0.04, -0.04, 0.3, -0.5, 0.3, C.plinth);             // plinth (flush: doorways show)
+    if (ri === 0 && L > 3) for (let f = 0; f < 3; f++) for (let k = 0; k < n; k++) { // sunshade over each window (photo)
+      const c = o + (k + 0.5) * bay; slab(a, b, c - ww / 2 - 0.25, c + ww / 2 + 0.25, -0.55, 0.02, f * F + 2.9, f * F + 3.02, C.trim);
+    }
     if (ri === 0) slab(a, b, -e - 0.25, L + e + 0.25, -0.25, 0.3, roofY - 0.3, roofY + 0.15, C.trim); // cornice at roof level
     slab(a, b, -e, L + e, 0.02, 0.3, parTop, parTop + 0.08, C.trim);                  // parapet coping
   }));
@@ -92,16 +103,27 @@ export default function mb({ THREE, building, palette, paint, mergeGeometries, m
     sh.closePath();
     for (const a of holes) { const p = new THREE.Path(); p.moveTo(a.x - a.r, yb); arc(p, a.x, a.r, a.s); p.lineTo(a.x + a.r, yb); p.closePath(); sh.holes.push(p); }
     const p = new THREE.Path(); p.moveTo(-3.6, 0.4); p.lineTo(3.6, 0.4); p.lineTo(3.6, 3.9); p.lineTo(-3.6, 3.9); p.closePath(); sh.holes.push(p); // entrance
-    local(new THREE.ExtrudeGeometry(sh, { depth: z1 - z0, bevelEnabled: false, curveSegments: 1 }).translate(0, 0, z0), C.wall);
+    local(new THREE.ExtrudeGeometry(sh, { depth: z1 - z0, bevelEnabled: false, curveSegments: 1 }).translate(0, 0, z0), C.front);
   };
   screen(niches, true, -0.5, 0);
   screen(glazed, false, -1.0, -0.5);
-  lbox(W - 0.1, Hs - 0.2, back - 1.0, 0, -0.5, -1.0 - (back - 1.0) / 2, C.wall);      // the block behind the screen
+  lbox(W - 0.1, Hs - 0.2, back - 1.0, 0, -0.5, -1.0 - (back - 1.0) / 2, C.front);     // the block behind the screen
   lbox(W - 0.3, 15.2, 0.2, 0, 0.3, -1.05, C.arch);                                       // glazing behind the openings
   lbox(7.0, 3.6, 0.2, 0, 0.3, -1.0, C.dark);                                             // entrance doors, in shadow
   lbox(W - 0.1, 0.15, back - 1.0, 0, Hs - 0.7, -1.0 - (back - 1.0) / 2, C.roof);
-  for (const x of [-7.6, -3.45, -2.65, 2.65, 3.45, 7.6]) lbox(Math.abs(x) > 7 ? 0.6 : 0.55, 13.4 - yb, 0.35, x, yb, 0.17, C.trim); // square columns
-  for (const x of [-7.6, -3.05, 3.05, 7.6]) lbox(Math.abs(x) > 7 ? 0.8 : 1.5, 0.35, 0.45, x, 13.4, 0.2, C.trim);    // their capitals
+  for (const x of [-7.6, 7.6]) lbox(0.6, 13.4 - yb, 0.35, x, yb, 0.17, C.front);                          // corner pilasters
+  for (const x of [-3.05, 3.05]) local(new THREE.CylinderGeometry(0.42, 0.46, 13.4 - yb, 10).translate(x, (13.4 + yb) / 2, 0.25), C.front); // round columns (photo)
+  for (const x of [-7.6, -3.05, 3.05, 7.6]) lbox(Math.abs(x) > 7 ? 0.8 : 1.3, 0.4, 0.6, x, 13.4, 0.25, C.peach);   // their capitals
+  for (const a of niches) { // peach archivolts round the niches (photo): a half ring standing 0.3 m proud
+    const R = a.r + 0.5, ring = new THREE.Shape(); ring.moveTo(a.x - R, a.s);
+    for (let i = 1; i <= 12; i++) { const t = Math.PI - (i / 12) * Math.PI; ring.lineTo(a.x + Math.cos(t) * R, a.s + Math.sin(t) * R); } // outer, left to right
+    for (let i = 0; i <= 12; i++) { const t = (i / 12) * Math.PI; ring.lineTo(a.x + Math.cos(t) * a.r, a.s + Math.sin(t) * a.r); }    // inner, right to left
+    ring.closePath();
+    local(new THREE.ExtrudeGeometry(ring, { depth: 0.3, bevelEnabled: false, curveSegments: 1 }).translate(0, 0, 0), C.peach);
+  }
+  // the flag on the pediment (photos): a white pole and the tricolour
+  lbox(0.12, 5.2, 0.12, 0, Hp, -0.4, C.pole);
+  [['#ff9933', 0.94], ['#f4f1ea', 0.47], ['#138808', 0]].forEach(([c, dy]) => lbox(2.1, 0.47, 0.04, 1.11, Hp + 3.8 + dy, -0.4, c));
   lbox(W + 0.4, 0.6, 1.4, 0, -0.5, -0.3, C.plinth);
   for (const a of glazed) { // the glazing's mullion grid (photo), proud of the glass, inside the inner reveal
     for (const y of [8.6, 11.0, a.s]) lbox(2 * a.r, 0.14, 0.12, a.x, y, -0.88, C.trim);
@@ -110,14 +132,21 @@ export default function mb({ THREE, building, palette, paint, mergeGeometries, m
   // Wings of the frontispiece back to the range, so its sides read as solid (the skipped side edges).
   for (const sgn of [-1, 1]) lbox(0.4, Hs - 0.2, back, sgn * (W / 2 - 0.2), -0.5, -back / 2, C.wall);
 
-  // Entrance canopy (porte-cochere): a deep slab, slightly bowed at the front, on square piers: photo (about 18.6 m
-  // wide, underside ~4.4 m, top at the arch sills). Its depth is inferred.
-  const cw = 9.3, cd0 = 5.0, cd1 = 6.2, cy = 4.4, ct = yb - cy, cs = new THREE.Shape(); cs.moveTo(-cw, -0.2);
-  cs.lineTo(cw, -0.2); cs.lineTo(cw, cd0);
-  for (let i = 1; i < 12; i++) { const x = cw - (i / 12) * 2 * cw; cs.lineTo(x, cd0 + (cd1 - cd0) * (1 - (x / cw) ** 2)); }
-  cs.lineTo(-cw, cd0); cs.closePath();
-  local(new THREE.ExtrudeGeometry(cs, { depth: ct, bevelEnabled: false, curveSegments: 1 }).rotateX(Math.PI / 2).translate(0, yb, 0), C.trim);
-  for (const x of [-6.2, -2.4, 2.4, 6.2]) lbox(0.8, cy + 0.5, 0.8, x, -0.5, cd0 - 0.6 + (cd1 - cd0) * (1 - (x / cw) ** 2), C.trim);
+  // Entrance canopy (porte-cochere), MainBuilding.jpg / main_building.jpg: a trapezoid in elevation (17.6 m wide at the
+  // top, 14.4 m at the bottom, 1.8 m deep fascia, ends angled), "Dr.M.G.R BLOCK" in dark letters across it, on two
+  // round fluted columns near its ends. Its depth (6.5 m) is inferred.
+  const ct = yb + 0.1, cb = ct - 1.8, cd = 6.5, tz = new THREE.Shape();
+  tz.moveTo(-7.2, cb); tz.lineTo(7.2, cb); tz.lineTo(8.8, ct); tz.lineTo(-8.8, ct); tz.closePath();
+  local(new THREE.ExtrudeGeometry(tz, { depth: cd + 0.3, bevelEnabled: false, curveSegments: 1 }).translate(0, 0, -0.3), C.canopy);
+  lbox(17.7, 0.1, cd + 0.4, 0, ct, cd / 2 - 0.15, C.peach);                                 // the cap along the top
+  for (const x of [-6.1, 6.1]) {
+    local(new THREE.CylinderGeometry(0.5, 0.5, cb + 0.5, 12).translate(x, (cb - 0.5) / 2, cd - 1.0), C.canopy); // fluted shafts
+    lbox(1.25, 0.45, 1.25, x, cb - 0.45, cd - 1.0, C.peach); lbox(1.25, 0.5, 1.25, x, -0.5, cd - 1.0, C.peach); // capital, base
+  }
+  for (const [x0, y0, x1, y1] of signRects('DR.M.G.R BLOCK', 0.75)) {
+    const g = new THREE.PlaneGeometry(x1 - x0, y1 - y0).translate((x0 + x1) / 2, cb + 0.5 + (y0 + y1) / 2, cd + 0.02);
+    local(g, C.letters);
+  }
 
   const geo = mergeGeometries(parts.map(g => (g.index ? g.toNonIndexed() : g).deleteAttribute('uv')));
   geo.computeVertexNormals();

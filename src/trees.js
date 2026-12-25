@@ -1,21 +1,31 @@
 // trees.js: the campus trees. Five species built as real trees, instanced, with three cross-faded detail tiers.
 //
 // Species (VIT Vellore, dry tropical): neem (the commonest: fine, dense oval crown), rain tree (wide umbrella),
-// gulmohar (flat umbrella; some in orange-red flower), Ashoka (Polyalthia: a tall narrow column, by buildings) and
-// coconut palms (in rows along some roads). Each is grown once from a seed: a branching skeleton of tapered tubes,
-// with clumps of lobed leaf cards on the outer twigs, so crowns read as layered rounded masses with branches showing.
+// gulmohar (flat umbrella; some in scarlet flower, a few in yellow: the copper pods seen in campus photos), Ashoka
+// (Polyalthia: a tall narrow column of hanging leaves, by buildings) and coconut palms (in rows along some roads). Each
+// is grown once from a seed: a branching skeleton of tapered, bark-textured tubes with clumps of leaf cards.
 //
-// Light model, the same in every tier: leaf normals blend the crown's ellipsoid with the clump's own ball (rounded
-// masses, no flat cards), and vertex colour paints three mixes (cool dark heart, half-tone, warm light rim) by how
-// far a leaf sits from the crown's heart. Each tree gets its own hue and value (cool blue-greens to a few warmer, never
-// yellow); thin leaves glow a little when backlit. Shading is the shared twoTone() with sun shadows and fog.
+// Leaves: alpha-tested cards cut from a leaf atlas that tools/bake_leaves.py draws leaf by leaf (data/tex/1024/
+// leaves.webp, 1024x512, ~2.7 MB on the GPU with mips): sprigs of neem, rain tree, gulmohar and Ashoka leaves, gulmohar
+// and copper-pod flowers, coconut leaflets, bark, and a tileable "crown from afar" of leaf balls (A = their height).
+// Card normals blend the crown's ellipsoid with the clump's ball, so a crown shades as layered rounded masses, and the
+// vertex colour darkens toward the crown's heart and underside (crown self-shadowing even without a shadow map).
+// Each tree carries its own tint (a ratio to its species colour) and flowering state in its instance colour.
 //
-// Tiers: full mesh near, simplified (limbs + one blob per branch) to mid range, one blob far, distances from the
-// preset's `far` (trees-lod.js). The vertex shader works out each tree's own fade from its distance and the fragment
-// shader dithers neighbouring tiers with complementary masks, so trees never pop. Near and mid tiers are one
-// InstancedMesh per species, refilled with the trees in range when the camera has moved a few metres; the far tier is
-// one InstancedMesh per species per 250 m cell (frustum-culled, refilled only where a cell straddles the mid edge).
-// All tiers are opaque geometry, so they cast into the sun depth map as they are.
+// Tiers: full (skeleton + leaf cards) near; simplified (limbs + one leaf-ball blob per branch) to mid range; one blob
+// far, distances from the preset's `far` (trees-lod.js). Blobs are shaded with the atlas's crown tile in three
+// projections: its ball heights bump the normal (sunlit tops, dark gaps, the cauliflower look of a canopy from above)
+// and cut the silhouette ragged where the blob turns away. The vertex shader works out each tree's own fade from its
+// distance and the fragment shader dithers neighbouring tiers with complementary masks, so trees never pop. Near and
+// mid tiers are one InstancedMesh per species, refilled with the trees in range when the camera has moved a few
+// metres; the far tier is one InstancedMesh per species per 250 m cell. Everything sways a little in the wind
+// (grass.js WIND direction), leaves flutter.
+//
+// Shadows: the sun's depth pass (shadows.js) and Ultra's GTAO normal pass draw the scene with an override material,
+// which knows nothing of leaf cut-outs, tiers or wind. So in any pass with an override the tree meshes draw nothing
+// (onBeforeRender zeroes their count) and the `eye` mesh, drawn first, renders twin meshes (same geometry and instance
+// buffers) with the trees' own depth or normal material instead: leaves cast leaf-shaped shadows into the crown and
+// on the ground.
 //
 // Placement: where the data has data.canopy (tree tops found in a 1 m satellite canopy-height map by
 // tools/add_satellite_layers.py), a tree stands at each top, scaled to its measured height, and nothing is made up;
@@ -23,28 +33,34 @@
 // OSM natural=tree points (species by setting: by a road, by a building, open), keeping crowns apart. Nothing lands on paths, roads, water, pitches, paving or inside buildings. Beside paths
 // the canopy is lifted above head height.
 import * as THREE from 'three';
-import { U, LIGHT, FOG, DETAIL } from './look.js';
+import { U, LIGHT, FOG } from './look.js';
+import { WIND } from './grass.js';
 import { toPts, inside, rng, hash, Grid, closest } from './geom.js';
-import { SPECIES, SPACING, pickSpecies, lodRanges, tierRange, tierWindow } from './trees-lod.js';
+import { SPECIES, SPACING, pickSpecies, lodRanges, tierRange, tierWindow, ATLAS, TILES, TILE, TILE_MEAN, tileUV, encodeTint } from './trees-lod.js';
 
 const CELL = 250, MARGIN = 8; // MARGIN: camera travel (m) allowed between two refills of the instance lists
-const LEAF = ['#3d6a34', '#355d33', '#477236', '#2f5430', '#557a3a'];   // per species, sRGB
-const BARK = ['#4f453c', '#544a41', '#7a7064', '#4a4038', '#8b8172'];
-const FLOWER = new THREE.Color('#e5512a');
+const LEAF = ['#4b7233', '#3c6131', '#5a8238', '#33562b', '#6f8a3e'];   // per species, sRGB (the baker's BASE)
+const BARK = ['#4f453c', '#3f3832', '#7a7064', '#4a4038', '#8b8172'];
+const SPECIES_TILE = [TILE.neem, TILE.rain, TILE.gulmohar, TILE.ashoka, TILE.palm];
+const FLOWER_RED = new THREE.Color('#d8361a'), FLOWER_YELLOW = new THREE.Color('#e8b21e');
 const UP = new THREE.Vector3(0, 1, 0);
+const K = { BARK: 0, CARD: 1, BLOOM: 2, SHELL: 3 }; // what a vertex is (aKind.x); BLOOM: a card that flowers
 
 // ---------------------------------------------------------------------------------------------------------------
-// Geometry: a builder that collects non-indexed triangles with position, normal, colour and aTint
-// (aTint 0: bark, keeps its colour; 1: leaf, takes the tree's colour; 2: leaf that turns to flower on flowering trees)
+// Geometry: a builder that collects non-indexed triangles with position, normal, colour, uv and aKind = (kind, tile).
+// Bark carries its fissure contrast in the tile's fraction (8.55 = bark tile, contrast 0.55).
 class Builder {
-  constructor() { this.p = []; this.n = []; this.c = []; this.t = []; }
-  vert(p, n, c, t) { this.p.push(p.x, p.y, p.z); this.n.push(n.x, n.y, n.z); this.c.push(c[0], c[1], c[2]); this.t.push(t); }
-  geo(g, col, tint, normal = null) { // add a three.js geometry; col(p) -> [r, g, b]; normal(p, n) -> n
+  constructor() { this.p = []; this.n = []; this.c = []; this.uv = []; this.k = []; }
+  vert(p, n, c, kind, tile, u = 0, v = 0) {
+    this.p.push(p.x, p.y, p.z); this.n.push(n.x, n.y, n.z); this.c.push(c[0], c[1], c[2]); this.uv.push(u, v); this.k.push(kind, tile);
+  }
+  geo(g, col, kind, tile, normal = null, uvf = null) { // add a three.js geometry; col(p) -> [r, g, b]; uvf(u, v) -> [u, v]
     g = g.index ? g.toNonIndexed() : g;
-    const P = g.attributes.position, N = g.attributes.normal, p = new THREE.Vector3(), n = new THREE.Vector3();
+    const P = g.attributes.position, N = g.attributes.normal, T = g.attributes.uv, p = new THREE.Vector3(), n = new THREE.Vector3();
     for (let i = 0; i < P.count; i++) {
       p.fromBufferAttribute(P, i); n.fromBufferAttribute(N, i);
-      this.vert(p, normal ? normal(p, n) : n, col(p), tint);
+      const [u, v] = uvf && T ? uvf(T.getX(i), T.getY(i)) : [0, 0];
+      this.vert(p, normal ? normal(p, n) : n, col(p), kind, tile, u, v);
     }
   }
   build() {
@@ -52,18 +68,23 @@ class Builder {
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3));
-    g.setAttribute('aTint', new THREE.Float32BufferAttribute(this.t, 1));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
+    g.setAttribute('aKind', new THREE.Float32BufferAttribute(this.k, 2));
     g.computeBoundingSphere();
     return g;
   }
 }
 
 const srgb = hex => { const c = new THREE.Color(hex); return [c.r, c.g, c.b]; };
-function tube(B, a, b, r0, r1, seg, col) { // tapered open tube from a to b
-  const d = b.clone().sub(a), len = d.length();
+// tapered open tube from a to b, bark-mapped: the bark tile runs 1 m along the wood and 0.5 m around it (rings: the
+// palm's trunk, tile turned so its fissures run round the trunk)
+function tube(B, a, b, r0, r1, seg, col, contrast = 0.5, rings = false) {
+  const d = b.clone().sub(a), len = d.length(), around = Math.max(1, Math.round(2 * Math.PI * r0 / 0.5));
+  const shade = 0.9 + 0.2 * (Math.abs(Math.sin(a.x * 12.9898 + a.y * 78.233 + a.z * 37.719) * 43758.5453) % 1); // per limb
   const g = new THREE.CylinderGeometry(r1, r0, len, seg, 1, true).translate(0, len / 2, 0);
   g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(UP, d.normalize())).translate(a.x, a.y, a.z);
-  B.geo(g, () => col, 0);
+  B.geo(g, p => { const k = shade * (1 - 0.3 * Math.exp(-Math.max(p.y, 0) / 0.7)); return [col[0] * k, col[1] * k, col[2] * k]; },
+    K.BARK, TILE.bark + Math.min(0.95, contrast), null, rings ? (u, v) => [u, v * len / 0.6] : (u, v) => [v * len, u * around]);
 }
 const perp = d => (Math.abs(d.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0)).cross(d).normalize();
 function tilt(dir, angle, az) { // dir turned by `angle` toward azimuth `az` around itself
@@ -71,8 +92,9 @@ function tilt(dir, angle, az) { // dir turned by `angle` toward azimuth `az` aro
   return dir.clone().multiplyScalar(Math.cos(angle)).addScaledVector(t1, Math.sin(angle) * Math.cos(az)).addScaledVector(t2, Math.sin(angle) * Math.sin(az)).normalize();
 }
 
-// The crown's light model: normals and three painted mixes from where a point sits in the crown's ellipsoid.
-const DARK = [0.44, 0.52, 0.58], MID = [0.78, 0.82, 0.8], LIGHTC = [1.1, 1.07, 0.93];
+// The crown's light model: normals and three painted mixes (multipliers of the leaf colour) from where a point sits
+// in the crown's ellipsoid: dark cool heart (little light gets in), half-tone, warm sunlit rim.
+const DARK = [0.3, 0.34, 0.36], MID = [0.78, 0.8, 0.78], LIGHTC = [1.12, 1.1, 1.0];
 function crownShade(C, rx, ry) {
   const q = new THREE.Vector3();
   return {
@@ -82,53 +104,54 @@ function crownShade(C, rx, ry) {
     },
     color(p, jitter = 0) { // darker toward the crown's heart and its underside
       const o = Math.hypot((p.x - C.x) / rx, (p.y - C.y) / ry, (p.z - C.z) / rx), h = (p.y - C.y) / ry;
-      const t = Math.min(1, Math.max(0, 0.15 + 0.75 * THREE.MathUtils.smoothstep(o, 0.2, 1.0) + 0.2 * h + jitter));
+      const t = Math.min(1, Math.max(0, 0.08 + 0.8 * THREE.MathUtils.smoothstep(o, 0.15, 1.0) + 0.2 * h + jitter));
       const [a, b, u] = t < 0.5 ? [DARK, MID, t * 2] : [MID, LIGHTC, t * 2 - 1];
       return [0, 1, 2].map(i => a[i] + (b[i] - a[i]) * u);
     },
   };
 }
 
-// One lobed leaf card (7 triangles), cupped outward, wound to face the sky so it always casts into the sun map.
-const LOBES = [1, 0.62, 0.92, 0.58, 1, 0.66, 0.86];
-function card(B, c, nrm, rad, shade, clump, tint, jitter, r) {
-  const t1 = perp(nrm), t2 = nrm.clone().cross(t1), rot = r() * 6.28;
-  const mid = c.clone().addScaledVector(nrm, rad * 0.22);
-  const rim = LOBES.map((k, i) => { const a = rot + i / LOBES.length * Math.PI * 2; return c.clone().addScaledVector(t1, Math.cos(a) * rad * k).addScaledVector(t2, Math.sin(a) * rad * k); });
-  const face = rim[0].clone().sub(mid).cross(rim[1].clone().sub(mid));
-  const flip = face.y < 0;
-  for (let i = 0; i < rim.length; i++) {
-    const a = rim[i], b = rim[(i + 1) % rim.length];
-    for (const p of flip ? [mid, b, a] : [mid, a, b]) B.vert(p, shade.normal(p, clump), shade.color(p, jitter), tint);
+// One leaf card: a quad facing `n`, its tile's top turned toward `up` (give or take `spin` radians).
+const CORNERS = [[-1, -1], [1, -1], [1, 1], [-1, 1]], QUAD = [0, 1, 2, 0, 2, 3];
+function card(B, c, n, s, up, shade, ball, kind, tile, r, spin = 1, k = 0.42) {
+  let t1 = up.clone().addScaledVector(n, -up.dot(n));
+  if (t1.lengthSq() < 0.05) t1 = perp(n);
+  t1.normalize().applyAxisAngle(n, (r() - 0.5) * 2 * spin);
+  const t2 = t1.clone().cross(n).normalize(), jit = (r() - 0.5) * 0.1;
+  const P = CORNERS.map(([x, y]) => c.clone().addScaledVector(t2, x * s).addScaledVector(t1, y * s));
+  for (const i of QUAD) B.vert(P[i], shade.normal(P[i], ball, k), shade.color(P[i], jit), kind, tile, (CORNERS[i][0] + 1) / 2, (CORNERS[i][1] + 1) / 2);
+}
+
+// A clump of cards around a twig end: spread over the clump's ball (a spiral, top-heavy: leaves face the light), each
+// facing out give or take; every fifth sits deeper so the crown has no hollow heart.
+function clump(B, at, rad, flat, n, size, shade, r, tile, bloom = 0) {
+  for (let i = 0; i < n; i++) {
+    const y = Math.max(-1, Math.min(1, 1 - 1.55 * (i + r() * 0.8) / n)), rr = Math.sqrt(1 - y * y), az = i * 2.39996 + r() * 0.8;
+    const dir = new THREE.Vector3(Math.cos(az) * rr, y, Math.sin(az) * rr), inner = i % 5 === 4, d = rad * (inner ? 0.2 : 0.6);
+    const c = at.clone().add(new THREE.Vector3(dir.x * d, dir.y * d * flat, dir.z * d));
+    const nrm = dir.clone().add(new THREE.Vector3(r() - 0.5, r() - 0.5, r() - 0.5).multiplyScalar(0.8)).normalize();
+    card(B, c, nrm, size * (0.8 + r() * 0.4) * (inner ? 0.85 : 1), UP, shade, at, r() < bloom ? K.BLOOM : K.CARD, tile, r);
   }
 }
 
-// A clump of cards around a twig end: cards sit on the clump's ball, facing out, top-heavy.
-function clump(B, at, rad, flat, cards, cardR, shade, r, flowerShare = 0, hang = 0) {
-  for (let i = 0; i < cards; i++) {
-    const dir = new THREE.Vector3(r() * 2 - 1, r() * 1.6 - 0.45 - hang, r() * 2 - 1).normalize();
-    const c = at.clone().add(new THREE.Vector3(dir.x * rad * 0.55, dir.y * rad * 0.55 * flat, dir.z * rad * 0.55));
-    const n = dir.clone().add(new THREE.Vector3(r() - 0.5, r() - 0.5, r() - 0.5).multiplyScalar(0.9)).normalize();
-    card(B, c, n, cardR * (0.85 + r() * 0.3), shade, at, r() < flowerShare ? 2 : 1, (r() - 0.5) * 0.16, r);
-  }
-}
-
-// A rounded blob (icosahedron) for the simplified tiers: crown normals and the same painted mixes.
-function blob(B, at, rx, ry, shade, detail = 0, r = null) {
-  const g = new THREE.IcosahedronGeometry(1, detail);
+// A leaf-ball blob (icosahedron) for the simplified tiers: crown normals, the same painted mixes, the species' tile
+// (its mean colour; the crown tile gives it leaves).
+function blob(B, at, rx, ry, shade, tile, r = null) {
+  const g = new THREE.IcosahedronGeometry(1, 0);
   if (r) { const P = g.attributes.position; for (let i = 0; i < P.count; i++) P.setXYZ(i, P.getX(i) * (0.9 + r() * 0.2), P.getY(i), P.getZ(i) * (0.9 + r() * 0.2)); }
   g.scale(rx, ry, rx).translate(at.x, at.y, at.z);
-  B.geo(g, p => shade.color(p), 1, p => shade.normal(p, at, 0.5));
+  B.geo(g, p => shade.color(p), K.SHELL, tile, p => shade.normal(p, at, 0.5));
 }
 
-// Branching species: grow a skeleton, then dress each tier from it.
+// Branching species: grow a skeleton, then dress each tier from it. clump: [ball radius, flatness]; cards per clump
+// and their half size (m).
 const BRANCHING = {
   neem: { h: 2.7, r: 0.22, lean: 0.07, taper: 0.62, levels: [[4, 0.72, 1.1, 0.12], [3, 0.55, 0.66, 0.18], [2, 0.6, 0.62, 0.12]],
-    clump: [1.55, 0.8, 7, 1.12] },
+    clump: [1.55, 0.8], cards: 12, size: 0.95, tile: TILE.neem, contrast: 0.6 },
   rain: { h: 2.5, r: 0.4, lean: 0.05, taper: 0.6, levels: [[5, 1.08, 2.0, 0], [3, 0.6, 0.58, 0.22], [2, 0.65, 0.58, 0.2]],
-    clump: [2.0, 0.58, 7, 1.4] },
+    clump: [2.0, 0.58], cards: 11, size: 1.15, tile: TILE.rain, contrast: 0.7 },
   gulmohar: { h: 2.4, r: 0.3, lean: 0.1, taper: 0.6, levels: [[4, 1.0, 1.55, 0], [3, 0.62, 0.62, 0.3], [2, 0.7, 0.6, 0.35]],
-    clump: [1.7, 0.5, 7, 1.2], flowers: 0.45 },
+    clump: [1.7, 0.5], cards: 11, size: 1.05, tile: TILE.gulmohar, bloom: 0.45, contrast: 0.2 },
 };
 function skeleton(sp, r) {
   const tubes = [], tips = [];
@@ -155,78 +178,82 @@ function crownOf(tips, rad, flat) {
   return { C, rx: rx + rad * 0.7, ry: (box.max.y - box.min.y) / 2 + rad * flat * 0.7 };
 }
 function branchingTree(sp, seed, bark) {
-  const r = rng(seed), { tubes, tips } = skeleton(sp, r), [cr, flat, cards, cardR] = sp.clump;
+  const r = rng(seed), { tubes, tips } = skeleton(sp, r), [cr, flat] = sp.clump;
   for (const t of tips) t.p.y = Math.max(t.p.y, sp.h + 0.6); // no leaves below the trunk top: walk-under clearance
   const { C, rx, ry } = crownOf(tips, cr, flat), shade = crownShade(C, rx, ry);
   const tiers = [new Builder(), new Builder(), new Builder()];
-  // full: every tube, every clump of cards
-  for (const t of tubes) tube(tiers[0], t.a, t.b, t.r0, t.r1, [6, 5, 4, 3][t.lvl], bark);
-  for (const t of tips) clump(tiers[0], t.p.clone().add(new THREE.Vector3(0, cr * 0.15, 0)), cr * (0.85 + r() * 0.3), flat, cards, cardR, shade, r, sp.flowers || 0);
-  // simplified: trunk and limbs, one blob per branch
-  for (const t of tubes) if (t.lvl <= 1) tube(tiers[1], t.a, t.b, t.r0, t.r1, t.lvl ? 3 : 5, bark);
+  // full: every tube, a clump of leaf cards on every twig end
+  for (const t of tubes) tube(tiers[0], t.a, t.b, t.r0, t.r1, [6, 5, 4, 3][t.lvl], bark, sp.contrast);
+  for (const t of tips) clump(tiers[0], t.p.clone().add(new THREE.Vector3(0, cr * 0.15, 0)), cr * (0.85 + r() * 0.3), flat, sp.cards, sp.size, shade, r, sp.tile, sp.bloom || 0);
+  // simplified: trunk and limbs, one leaf ball per branch
+  for (const t of tubes) if (t.lvl <= 1) tube(tiers[1], t.a, t.b, t.r0, t.r1, t.lvl ? 3 : 5, bark, sp.contrast);
   const groups = new Map();
   for (const t of tips) { if (!groups.has(t.g)) groups.set(t.g, []); groups.get(t.g).push(t.p); }
   for (const ps of groups.values()) {
     const c = ps.reduce((a, p) => a.add(p), new THREE.Vector3()).divideScalar(ps.length);
     let e = 0; for (const p of ps) e = Math.max(e, Math.hypot(p.x - c.x, p.z - c.z));
-    blob(tiers[1], c.add(new THREE.Vector3(0, cr * 0.15, 0)), e + cr * 0.95, (e * 0.5 + cr) * flat * 0.95 + 0.2, shade, 0, r);
+    blob(tiers[1], c.add(new THREE.Vector3(0, cr * 0.15, 0)), e + cr * 1.0, (e * 0.5 + cr) * flat + 0.25, shade, sp.tile, r);
   }
-  // far: trunk and one crown blob
-  tube(tiers[2], new THREE.Vector3(0, -0.3, 0), new THREE.Vector3(0, sp.h + 0.5, 0), sp.r, sp.r * 0.7, 3, bark);
-  blob(tiers[2], C, rx * 0.92, ry * 0.92, shade, 0, r);
+  // far: trunk and one crown ball
+  tube(tiers[2], new THREE.Vector3(0, -0.3, 0), new THREE.Vector3(0, sp.h + 0.5, 0), sp.r, sp.r * 0.7, 3, bark, sp.contrast);
+  blob(tiers[2], C, rx * 0.96, ry * 0.96, shade, sp.tile, r);
   return tiers.map(b => b.build());
 }
 
-// Ashoka (Polyalthia longifolia): a straight trunk with short drooping branches all the way up, a narrow column.
+// Ashoka (Polyalthia longifolia): a straight trunk with short drooping branches all the way up, a narrow column of
+// hanging leaves (cards hung upright from each branch end).
 function ashokaTree(seed, bark) {
   const r = rng(seed), H = 11.5, base = 1.7, N = 24, tiers = [new Builder(), new Builder(), new Builder()];
   const C = new THREE.Vector3(0, (base + H) / 2 + 0.3, 0), shade = crownShade(C, 1.75, (H - base) / 2 + 0.9);
   const pts = [[0, 0.22], [4, 0.17], [8, 0.11], [H, 0.03]].map(([y, rad]) => [new THREE.Vector3(0, y, 0), rad]);
-  for (let i = 0; i < 3; i++) { tube(tiers[0], pts[i][0], pts[i + 1][0], pts[i][1], pts[i + 1][1], 5, bark); tube(tiers[1], pts[i][0], pts[i + 1][0], pts[i][1], pts[i + 1][1], 4, bark); }
-  tube(tiers[2], pts[0][0], new THREE.Vector3(0, base + 1, 0), 0.22, 0.18, 3, bark);
+  for (let i = 0; i < 3; i++) { tube(tiers[0], pts[i][0], pts[i + 1][0], pts[i][1], pts[i + 1][1], 5, bark, 0.5); tube(tiers[1], pts[i][0], pts[i + 1][0], pts[i][1], pts[i + 1][1], 4, bark, 0.5); }
+  tube(tiers[2], pts[0][0], new THREE.Vector3(0, base + 1, 0), 0.22, 0.18, 3, bark, 0.5);
   const groups = [[], [], [], [], [], []];
   for (let i = 0; i < N; i++) {
     const f = (i + 0.5) / N, h = base + 0.3 + (H - base - 0.3) * f + (r() - 0.5) * 0.4, az = i * 2.39996;
     const reach = 1.25 * Math.pow(1 - f, 0.65) + 0.3, tip = new THREE.Vector3(Math.cos(az) * reach, h - 0.3, Math.sin(az) * reach);
-    tube(tiers[0], new THREE.Vector3(0, h + 0.25, 0), tip, 0.06, 0.03, 3, bark);
-    clump(tiers[0], tip, 0.85 + (1 - f) * 0.3, 1.4, 4, 0.72, shade, r, 0, 0.35);
+    tube(tiers[0], new THREE.Vector3(0, h + 0.25, 0), tip, 0.06, 0.03, 3, bark, 0.3);
+    for (let j = 0; j < 4; j++) {
+      const a = az + (r() - 0.5) * 1.8, o = new THREE.Vector3(Math.cos(a), (r() - 0.5) * 0.4, Math.sin(a)).normalize();
+      const c = tip.clone().addScaledVector(o, 0.15 + r() * 0.3).add(new THREE.Vector3(0, -0.3 - r() * 0.35, 0));
+      card(tiers[0], c, o, 0.7 + (1 - f) * 0.25 + r() * 0.15, UP, shade, new THREE.Vector3(0, c.y, 0), K.CARD, TILE.ashoka, r, 0.3);
+    }
     groups[Math.min(5, Math.floor(f * 6))].push(tip);
   }
-  clump(tiers[0], new THREE.Vector3(0, H + 0.1, 0), 0.6, 1.3, 3, 0.55, shade, r);
+  for (let j = 0; j < 3; j++) card(tiers[0], new THREE.Vector3(0, H - 0.2, 0), new THREE.Vector3(Math.cos(j * 2.1), 0.3, Math.sin(j * 2.1)).normalize(), 0.6, UP, shade, new THREE.Vector3(0, H - 1, 0), K.CARD, TILE.ashoka, r, 0.3);
   for (const g of groups) {
     const c = g.reduce((a, p) => a.add(p), new THREE.Vector3()).divideScalar(g.length);
     const f = (c.y - base) / (H - base);
-    blob(tiers[1], new THREE.Vector3(c.x * 0.3, c.y, c.z * 0.3), 1.25 * Math.pow(1 - f, 0.6) + 0.55, 1.35, shade, 0, r);
+    blob(tiers[1], new THREE.Vector3(c.x * 0.3, c.y - 0.3, c.z * 0.3), 1.3 * Math.pow(1 - f, 0.6) + 0.6, 1.45, shade, TILE.ashoka, r);
   }
-  blob(tiers[2], C, 1.55, (H - base) / 2 + 0.7, shade, 0, r);
+  blob(tiers[2], C, 1.6, (H - base) / 2 + 0.8, shade, TILE.ashoka, r);
   return tiers.map(b => b.build());
 }
 
-// Coconut palm: a leaning, gently curved ringed trunk and a head of arched, drooping fronds (feathered V strips).
+// Coconut palm: a leaning, gently curved ringed trunk and a head of arched, drooping fronds: each half of a frond is a
+// strip from the rachis down and out, textured with hanging leaflets (the palm tile repeats every 1.5 m along it).
 function palmTree(seed, bark) {
   const r = rng(seed), H = 11, bend = 1.3, tiers = [new Builder(), new Builder(), new Builder()];
   const at = t => new THREE.Vector3(bend * t * t, H * t, 0);
   const top = at(1), shade = crownShade(top.clone().add(new THREE.Vector3(0, -0.8, 0)), 4.2, 2.4);
-  const ring = srgb('#6f665a');
   for (const [b, segs, sides] of [[0, 6, 5], [1, 3, 4], [2, 2, 3]])
-    for (let i = 0; i < segs; i++) tube(tiers[b], at(i / segs), at((i + 1) / segs), 0.2 - 0.06 * i / segs, 0.2 - 0.06 * (i + 1) / segs, sides, b === 0 && i % 2 ? ring : bark);
-  const fronds = Array.from({ length: 12 }, (_, i) => ({ az: (i + r() * 0.4) / 12 * Math.PI * 2, e0: 0.75 - r() * 0.75 - (i % 3) * 0.15, L: 4.2 + r() * 1.0, droop: 1.6 + r() * 0.6 }));
+    for (let i = 0; i < segs; i++) tube(tiers[b], at(i / segs), at((i + 1) / segs), 0.2 - 0.06 * i / segs, 0.2 - 0.06 * (i + 1) / segs, sides, bark, 0.75, true);
+  const fronds = Array.from({ length: 13 }, (_, i) => ({ az: (i + r() * 0.4) / 13 * Math.PI * 2, e0: 0.75 - r() * 0.75 - (i % 3) * 0.15, L: 4.2 + r() * 1.0, droop: 1.6 + r() * 0.6 }));
   const frond = (B, f, segs) => {
     const h = new THREE.Vector3(Math.cos(f.az), 0, Math.sin(f.az)), s = new THREE.Vector3(-h.z, 0, h.x);
-    const c = [top.clone()], w = [];
-    for (let i = 1; i <= segs; i++) { const t = i / segs, e = f.e0 - f.droop * t * t; c.push(c[i - 1].clone().addScaledVector(h, Math.cos(e) * f.L / segs).addScaledVector(UP, Math.sin(e) * f.L / segs)); }
-    for (let i = 0; i <= segs; i++) { const t = i / segs; w.push(0.85 * Math.pow(Math.sin(Math.PI * Math.min(1, 0.15 + t)), 0.7) * (segs > 3 && i % 2 ? 0.72 : 1)); }
+    const c = [top.clone()], w = [], u = [0];
+    for (let i = 1; i <= segs; i++) { const t = i / segs, e = f.e0 - f.droop * t * t; c.push(c[i - 1].clone().addScaledVector(h, Math.cos(e) * f.L / segs).addScaledVector(UP, Math.sin(e) * f.L / segs)); u.push(u[i - 1] + f.L / segs / 1.5); }
+    for (let i = 0; i <= segs; i++) { const t = i / segs; w.push(0.9 * Math.pow(Math.sin(Math.PI * Math.min(1, 0.15 + t)), 0.7)); }
     for (const side of [1, -1]) for (let i = 0; i < segs; i++) {
-      const e0 = c[i].clone().addScaledVector(s, side * w[i]).addScaledVector(UP, -0.4 * w[i]), e1 = c[i + 1].clone().addScaledVector(s, side * w[i + 1]).addScaledVector(UP, -0.4 * w[i + 1]);
-      const q = [c[i], c[i + 1], e1, e0], face = q[1].clone().sub(q[0]).cross(q[3].clone().sub(q[0]));
-      const tri = face.y < 0 ? [[0, 3, 1], [1, 3, 2]] : [[0, 1, 3], [1, 2, 3]];
-      for (const t3 of tri) for (const k of t3) B.vert(q[k], shade.normal(q[k], top, 0.3), shade.color(q[k], 0.1), 1);
+      const e0 = c[i].clone().addScaledVector(s, side * w[i]).addScaledVector(UP, -0.45 * w[i]), e1 = c[i + 1].clone().addScaledVector(s, side * w[i + 1]).addScaledVector(UP, -0.45 * w[i + 1]);
+      const q = [c[i], c[i + 1], e1, e0], uv = [[u[i], 1], [u[i + 1], 1], [u[i + 1], 0], [u[i], 0]];
+      for (const k of [0, 1, 3, 1, 2, 3]) B.vert(q[k], shade.normal(q[k], top, 0.3), shade.color(q[k], 0.05), K.CARD, TILE.palm, uv[k][0], uv[k][1]);
     }
   };
   for (const f of fronds) { frond(tiers[0], f, 7); frond(tiers[1], f, 4); }
   for (const f of fronds.filter((_, i) => i % 2 === 0)) frond(tiers[2], f, 2);
   const nut = srgb('#5d5a2a');
-  for (let i = 0; i < 4; i++) tiers[0].geo(new THREE.IcosahedronGeometry(0.17, 0).translate(top.x + Math.cos(i * 1.6) * 0.3, top.y - 0.35, top.z + Math.sin(i * 1.6) * 0.3), () => nut, 0);
+  for (let i = 0; i < 4; i++) tiers[0].geo(new THREE.IcosahedronGeometry(0.17, 0).translate(top.x + Math.cos(i * 1.6) * 0.3, top.y - 0.35, top.z + Math.sin(i * 1.6) * 0.3), () => nut, K.BARK, TILE.bark);
   return tiers.map(b => b.build());
 }
 
@@ -240,51 +267,123 @@ function prototypes() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// One material per tier: the tier's distance window drives each tree's dithered fade (see trees-lod.js).
-function treeMaterial([lo, hi, bLo, bHi]) {
+// Materials. PASS 0: the colour pass; 1: depth only (sun shadow map); 2: view normals (GTAO's normal pass).
+// One per tier: the tier's distance window drives each tree's dithered fade (see trees-lod.js), measured from uEye
+// (the view camera, also in the sun's pass).
+const T = { uEye: { value: new THREE.Vector3() }, uTime: { value: 0 }, uWind: { value: new THREE.Vector2(...WIND.dir).normalize() },
+  uAtlas: { value: null }, uAtlasOn: { value: 0 }, uTiles: { value: TILES.map(t => new THREE.Vector4(...tileUV(t))) },
+  uMean: { value: TILES.map(([n]) => new THREE.Vector3(...TILE_MEAN[n])) }, uFlowerRed: { value: FLOWER_RED }, uFlowerYellow: { value: FLOWER_YELLOW } };
+const VERT = /* glsl */`
+  attribute vec2 aKind;
+  uniform vec4 uRange; uniform vec3 uEye; uniform float uTime; uniform vec2 uWind;
+  varying vec3 vCol, vN, vWorld, vTex, vInfo; varying vec2 vFade, vUv;
+  void main() {
+    vec3 o = (modelMatrix * instanceMatrix[3]).xyz;
+    float d = distance(o, uEye);
+    vFade = vec2(uRange.z > 0.0 ? clamp((d - uRange.x) / uRange.z + 0.5, 0.0, 1.0) : 1.0, clamp((uRange.y - d) / uRange.w + 0.5, 0.0, 1.0));
+    if (min(vFade.x, vFade.y) <= 0.0) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; } // not this tier: clipped
+    vec3 ic = instanceColor; float fl = floor(ic.r * 0.5); ic.r -= 2.0 * fl; // flowering trees carry red + 2 (+4 yellow)
+    float kind = aKind.x, tile = aKind.y;
+    if (kind > 1.5 && kind < 2.5 && fl > 0.5) tile = fl > 1.5 ? ${TILE.copper}.0 : ${TILE.flame}.0;
+    vInfo = vec3(kind, tile, fl);
+    vCol = color * (kind > 0.5 ? ic : vec3(1.0));
+    mat4 m = modelMatrix * instanceMatrix;
+    vec4 wp = m * vec4(position, 1.0);
+    vTex = wp.xyz; // texture space: before the wind, so leaves never swim
+    // wind: the whole tree leans and rocks with slow gusts (more toward the top), leaf cards flutter
+    float b = clamp(position.y / 10.0, 0.0, 1.6); b *= b;
+    float ph = dot(o.xz, vec2(0.071, 0.053));
+    float gust = 0.5 + 0.5 * sin(uTime * 0.55 + ph) * sin(uTime * 0.23 + ph * 1.7);
+    wp.xz += uWind * b * (0.05 + 0.14 * gust + 0.04 * sin(uTime * 1.9 + ph * 3.0));
+    vN = normalize(mat3(m) * normal);
+    if (kind > 0.5 && kind < 2.5) wp.xyz += vN * (0.035 * min(b * 3.0, 1.0) * (0.4 + gust) * sin(uTime * 4.7 + dot(wp.xyz, vec3(1.3, 0.9, 1.7))));
+    vWorld = wp.xyz; vUv = uv;
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }`;
+const FRAG_COMMON = /* glsl */`
+  uniform sampler2D uAtlas; uniform float uAtlasOn; uniform vec4 uTiles[${TILES.length}]; uniform vec3 uMean[${TILES.length}];
+  varying vec3 vCol, vN, vWorld, vTex, vInfo; varying vec2 vFade, vUv;
+  float ign() { return fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))); } // interleaved gradient noise
+  // a tile of the atlas at local uv (wrapping tiles repeat), with explicit gradients so the wrap never shows a seam
+  vec4 atlas(int t, vec2 uv, vec2 gx, vec2 gy) {
+    vec4 r = uTiles[t];
+    vec2 h = 0.5 / (r.zw * vec2(${ATLAS.w}.0, ${ATLAS.h}.0)), f = clamp(t >= ${TILE.canopy} ? fract(uv) : uv, h, 1.0 - h);
+    return textureGrad(uAtlas, r.xy + f * r.zw, gx * r.zw, gy * r.zw);
+  }
+  // alpha, raised as the texture is minified (box-filtered mips thin out alpha-tested leaves)
+  float cover(int t, vec2 gx, vec2 gy, float a) {
+    vec2 s = uTiles[t].zw * vec2(${ATLAS.w}.0, ${ATLAS.h}.0), dx = gx * s, dy = gy * s;
+    return a * (1.0 + 0.25 * clamp(0.5 * log2(max(dot(dx, dx), dot(dy, dy))), 0.0, 6.0));
+  }
+  // the crown tile in three projections (shells): rgb grey multiplier, a = ball height
+  vec4 crownTex(vec3 n, vec3 px, vec3 py) {
+    vec3 w = pow(abs(n), vec3(4.0)); w /= dot(w, vec3(1.0));
+    vec3 q = vTex / 4.5, qx = px / 4.5, qy = py / 4.5;
+    return atlas(${TILE.canopy}, q.zy, qx.zy, qy.zy) * w.x + atlas(${TILE.canopy}, q.xz, qx.xz, qy.xz) * w.y + atlas(${TILE.canopy}, q.xy, qx.xy, qy.xy) * w.z;
+  }`;
+const FRAG_COLOR = /* glsl */`${LIGHT}${FOG}${FRAG_COMMON}
+  uniform vec3 uFlowerRed, uFlowerYellow;
+  void main() {
+    float g = ign();
+    if (g >= vFade.y || g < 1.0 - vFade.x) discard; // complementary masks: the next tier fills exactly these pixels
+    int kind = int(vInfo.x + 0.5), tile = int(vInfo.y + 0.01);
+    vec2 gx = dFdx(vUv), gy = dFdy(vUv); vec3 px = dFdx(vTex), py = dFdy(vTex);
+    vec3 v = vWorld - cameraPosition; float dist = length(v); vec3 vd = v / max(dist, 1e-3);
+    vec3 n = normalize(vN), alb = vCol; float leaf = 0.0, lift = 0.12;
+    if (kind == 0) { // bark: fissures, deeper on rough species
+      float b = uAtlasOn > 0.5 ? atlas(${TILE.bark}, vUv, gx, gy).g * 2.0 : 1.0;
+      alb *= mix(1.0, b, fract(vInfo.y) + 0.05);
+    } else if (kind <= 2) { // leaf card
+      vec4 t = uAtlasOn > 0.5 ? atlas(tile, vUv, gx, gy) : vec4(uMean[tile], step(length(vUv - 0.5), 0.42));
+      if (cover(tile, gx, gy, t.a) < 0.5 || dist < 0.8 + 1.4 * g) discard; // leaf cut-out; leaves at the lens dissolve
+      alb *= t.rgb; leaf = 1.0; lift = 0.3;
+      if (!gl_FrontFacing) alb *= vec3(1.06, 1.08, 1.0); // the paler underside
+    } else { // leaf-ball blob
+      vec4 c = uAtlasOn > 0.5 ? crownTex(n, px, py) : vec4(0.5, 0.5, 0.5, 0.65);
+      float h = clamp((c.a - 0.15) / 0.85, 0.0, 1.0);
+      if (abs(dot(n, vd)) < 0.5 * (1.0 - h) - 0.04 || dist < 0.8 + 1.4 * g) discard; // a ragged silhouette
+      alb *= uMean[tile] * c.g * 2.0;
+      if (vInfo.z > 0.5) { // in flower: whole balls of the upper crown turn
+        float fm = smoothstep(0.56, 0.74, atlas(${TILE.canopy}, vTex.xz / 11.0 + 0.37, px.xz / 11.0, py.xz / 11.0).a) * smoothstep(-0.3, 0.3, n.y) * step(0.3, h);
+        alb = mix(alb, (vInfo.z > 1.5 ? uFlowerYellow : uFlowerRed) * vCol * c.g * 2.0, fm * 0.8);
+      }
+      // the balls' height bumps the normal (screen-space surface gradient): sunlit tops, shaded gaps
+      float hb = h * 0.5 * (1.0 - smoothstep(120.0, 450.0, dist));
+      float dhx = dFdx(hb), dhy = dFdy(hb);
+      vec3 r1 = cross(py, n), r2 = cross(n, px); float det = dot(px, r1);
+      n = normalize(abs(det) * n - sign(det) * (dhx * r1 + dhy * r2));
+      leaf = 0.6; lift = 0.3;
+    }
+    if (uRealism > 0.5 && leaf > 0.0) n = normalize(mix(n, normalize(vec3(n.x, abs(n.y) + 0.5, n.z)), 0.25));
+    float sh = shadowAt(vWorld + normalize(vN) * lift);
+    gGloss = (tile == ${TILE.rain} || tile == ${TILE.ashoka} || tile == ${TILE.palm}) && leaf > 0.5 ? 0.1 : 0.0; // waxy leaves
+    vec3 col = twoTone(alb, n, sh);
+    float back = pow(max(dot(vd, uSunDir), 0.0), 3.0); // thin leaves glow against the sun
+    col += alb * uSunTint * vec3(1.0, 0.95, 0.6) * (0.6 * back * sh * leaf);
+    gl_FragColor = vec4(fog(col, vWorld), 1.0);
+    #include <colorspace_fragment>
+  }`;
+const FRAG_CAST = /* glsl */`${FRAG_COMMON}
+  #include <packing>
+  void main() {
+    float g = ign();
+    if (g >= vFade.y || g < 1.0 - vFade.x) discard;
+    int kind = int(vInfo.x + 0.5), tile = int(vInfo.y + 0.01);
+    if ((kind == 1 || kind == 2) && uAtlasOn > 0.5) {
+      vec2 gx = dFdx(vUv), gy = dFdy(vUv);
+      if (cover(tile, gx, gy, atlas(tile, vUv, gx, gy).a) < 0.5) discard;
+    }
+    #if PASS == 2
+    gl_FragColor = vec4(packNormalToRGB(normalize((viewMatrix * vec4(normalize(vN), 0.0)).xyz)), 1.0);
+    #else
+    gl_FragColor = vec4(1.0);
+    #endif
+  }`;
+function treeMaterial([lo, hi, bLo, bHi], pass = 0) {
   return new THREE.ShaderMaterial({
-    uniforms: { ...U, uRange: { value: new THREE.Vector4(lo, hi, bLo, bHi) }, uFlower: { value: FLOWER } },
-    vertexColors: true, side: THREE.DoubleSide,
-    vertexShader: /* glsl */`
-      attribute float aTint;
-      uniform vec4 uRange; uniform vec3 uFlower;
-      varying vec3 vCol, vN, vWorld; varying vec2 vFade; varying float vLeaf;
-      void main() {
-        float d = distance((modelMatrix * instanceMatrix[3]).xyz, cameraPosition);
-        vFade = vec2(uRange.z > 0.0 ? clamp((d - uRange.x) / uRange.z + 0.5, 0.0, 1.0) : 1.0, clamp((uRange.y - d) / uRange.w + 0.5, 0.0, 1.0));
-        if (min(vFade.x, vFade.y) <= 0.0) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; } // not this tier: clipped
-        vec3 ic = instanceColor; float fl = step(1.5, ic.r); ic.r -= 2.0 * fl; // flowering trees carry red + 2
-        vec3 tint = aTint > 1.5 ? mix(ic, uFlower, fl) : ic;
-        vLeaf = min(aTint, 1.0);
-        vCol = color * mix(vec3(1.0), tint, vLeaf);
-        mat4 m = modelMatrix * instanceMatrix;
-        vec4 wp = m * vec4(position, 1.0); vWorld = wp.xyz;
-        vN = normalize(mat3(m) * normal);
-        gl_Position = projectionMatrix * viewMatrix * wp;
-      }`,
-    fragmentShader: /* glsl */`${LIGHT}${DETAIL}${FOG}
-      varying vec3 vCol, vN, vWorld; varying vec2 vFade; varying float vLeaf;
-      void main() {
-        float g = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))); // interleaved gradient noise
-        if (g >= vFade.y || g < 1.0 - vFade.x) discard; // complementary masks: the next tier fills exactly these pixels
-        vec3 v = vWorld - cameraPosition; float dist = length(v);
-        if (vLeaf > 0.5 && dist < 0.8 + 1.4 * g) discard; // leaves at the lens dissolve
-        vec3 n = normalize(vN), alb = vCol;
-        float sh = shadowAt(vWorld + n * 0.12);
-        if (uRealism > 0.5 && vLeaf > 0.5) {
-          // realistic foliage: crown facets soften toward the sky, and a leafy grain (the grass scan, sampled
-          // across the crown in world space) breaks each flat panel into clumps of light and dark leaves
-          if (!gl_FrontFacing) n = -n;                                    // two-sided leaf cards: light the side we see
-          n = normalize(mix(n, normalize(vec3(n.x, abs(n.y) + 0.6, n.z)), 0.45));
-          float lf = texture2D(uGroundDet, vWorld.xz * 0.42 + vec2(vWorld.y * 0.31, -vWorld.y * 0.23)).r * 2.0;
-          alb *= mix(1.0, lf, 0.6 * (1.0 - smoothstep(60.0, 220.0, dist)));
-        }
-        vec3 col = twoTone(alb, n, sh);
-        float back = pow(max(dot(v / max(dist, 1e-3), uSunDir), 0.0), 3.0); // thin leaves glow against the sun
-        col += vCol * uSunTint * vec3(1.0, 0.92, 0.55) * (0.4 * back * sh * vLeaf);
-        gl_FragColor = vec4(fog(col, vWorld), 1.0);
-        #include <colorspace_fragment>
-      }`,
+    uniforms: { ...(pass ? {} : U), ...T, uRange: { value: new THREE.Vector4(lo, hi, bLo, bHi) } },
+    defines: { PASS: pass }, vertexColors: true, side: THREE.DoubleSide, colorWrite: pass !== 1,
+    vertexShader: VERT, fragmentShader: pass ? FRAG_CAST : FRAG_COLOR,
   });
 }
 
@@ -367,11 +466,13 @@ export function buildTrees(data, heightAt, buildings, ground, far = 1600) { // f
     q.setFromAxisAngle(UP, r() * Math.PI * 2);
     m4.compose(new THREE.Vector3(t.x, y, t.z), q, new THREE.Vector3(s, sy, s)).toArray(mats, i * 16);
     pos.set([t.x, y, t.z], i * 3); // the instance origin: the shader measures the same distance
-    // hue: cool blue-greens, a few warmer, never yellow (hue >= 0.25); value and saturation per tree
-    leaf[t.k].getHSL(hsl);
+    // hue: cool blue-greens, a few warmer, never yellow (hue >= 0.25); value and saturation per tree. Stored as a
+    // ratio to the species colour (the leaf atlas holds the colour itself).
+    const L = leaf[t.k]; L.getHSL(hsl);
     const warm = r() < 0.15;
     col.setHSL(Math.max(0.25, hsl.h + (warm ? -0.03 : 0.01) + (r() - 0.5) * 0.04), hsl.s * (0.85 + r() * 0.25), hsl.l * (0.82 + r() * 0.34), THREE.LinearSRGBColorSpace);
-    cols.set([col.r + (t.k === 2 && r() < 0.35 ? 2 : 0), col.g, col.b], i * 3);
+    const bloom = t.k !== 2 ? 0 : r() < 0.22 ? 1 : r() < 0.15 ? 2 : 0; // gulmohars in scarlet flower; a few yellow (copper pod)
+    cols.set(encodeTint([col.r / L.r, col.g / L.g, col.b / L.b], bloom), i * 3);
   });
 
   // cells (for the far tier) and species lists
@@ -383,7 +484,8 @@ export function buildTrees(data, heightAt, buildings, ground, far = 1600) { // f
     c.lists[t.k].push(i); c.box.expandByPoint(new THREE.Vector3(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]));
   });
   const cells = [...cellMap.values()];
-  const materials = ranges.map(treeMaterial), group = new THREE.Group();
+  const materials = ranges.map(rg => treeMaterial(rg, 0)), casts = [1, 2].map(p => ranges.map(rg => treeMaterial(rg, p)));
+  const group = new THREE.Group(), casters = new THREE.Scene(), twins = [];
   group.name = 'trees';
   const counts = SPECIES.map((_, k) => trees.filter(t => t.k === k).length);
   const make = (k, tier, n) => {
@@ -391,6 +493,13 @@ export function buildTrees(data, heightAt, buildings, ground, far = 1600) { // f
     m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3).setUsage(THREE.DynamicDrawUsage);
     m.count = 0; m.visible = false; group.add(m);
+    // its twin for override passes: same geometry and instance buffers, the trees' own depth/normal material
+    const tw = new THREE.InstancedMesh(protos[k][tier], casts[0][tier], 1);
+    tw.instanceMatrix = m.instanceMatrix; tw.instanceColor = m.instanceColor; tw.count = 0;
+    casters.add(tw); twins.push({ m, tw, tier });
+    let held = -1;
+    m.onBeforeRender = (rr, scene) => { if (scene.overrideMaterial) { held = m.count; m.count = 0; } };
+    m.onAfterRender = () => { if (held >= 0) { m.count = held; held = -1; } };
     return m;
   };
   // near and mid: one mesh per species, refilled with the trees in range and in view (see `eye` below)
@@ -405,6 +514,7 @@ export function buildTrees(data, heightAt, buildings, ground, far = 1600) { // f
     fill(e, list); e.mesh.computeBoundingSphere();
     return e;
   });
+  for (const { m, tw } of twins) { tw.frustumCulled = m.frustumCulled; tw.boundingSphere = m.boundingSphere; }
 
   function fill(e, list, keep = null, base = 0) { // copy the trees of `list` that pass keep(i) into e.mesh, from `base`
     const m = e.mesh, M = m.instanceMatrix.array, C = m.instanceColor.array;
@@ -425,22 +535,39 @@ export function buildTrees(data, heightAt, buildings, ground, far = 1600) { // f
 
   const stats = { trees: N, species: Object.fromEntries(SPECIES.map((s, k) => [s, counts[k]])),
     trianglesPerTree: Object.fromEntries(SPECIES.map((s, k) => [s, protos[k].map(g => g.attributes.position.count / 3)])),
-    ranges: { near: +R.near.toFixed(1), mid: +R.mid.toFixed(1), far }, drawCalls: 0, instances: [0, 0, 0], triangles: 0 };
+    ranges: { near: +R.near.toFixed(1), mid: +R.mid.toFixed(1), far }, drawCalls: 0, instances: [0, 0, 0], triangles: 0,
+    atlas: { file: ATLAS.file, loaded: false, gpuKB: Math.round(ATLAS.w * ATLAS.h * 4 * 4 / 3 / 1024) } };
+  Object.defineProperty(stats, 'group', { value: group }); // for the toolkit: hide the trees to measure their cost
+  Object.defineProperty(stats, 'near', { value: (x, z, n = 1) => trees.map((t, i) => ({ x: t.x, z: t.z, species: SPECIES[t.k], y: pos[i * 3 + 1], h: tall[t.k] * mats[i * 16 + 5], d: Math.hypot(t.x - x, t.z - z) })).sort((a, b) => a.d - b.d).slice(0, n) });
   const count = () => { // what is submitted now (far cells before frustum culling)
     let calls = 0, tris = 0; const inst = [0, 0, 0];
     for (const m of group.children) if (m.visible && m.isInstancedMesh) { calls++; const t = protos.findIndex(p => p.includes(m.geometry)), tier = protos[t].indexOf(m.geometry); inst[tier] += m.count; tris += m.count * m.geometry.attributes.position.count / 3; }
     Object.assign(stats, { drawCalls: calls, instances: inst, triangles: tris });
   };
 
+  // the leaf atlas (until it arrives, cards are round leaf-coloured clumps and blobs plain)
+  new THREE.TextureLoader().load(`data/tex/${ATLAS.file}`, t => {
+    t.colorSpace = THREE.SRGBColorSpace; T.uAtlas.value = t; T.uAtlasOn.value = 1; stats.atlas.loaded = true;
+  }, undefined, e => console.warn('tree leaf atlas unavailable', e));
+
   // Near and mid lists need the view direction, which update() does not get: an empty mesh drawn first in the main
   // pass (renderOrder) refills them from its camera when it has moved MARGIN / 2 or turned TURN. A tree is kept when
   // it is in range and inside the view cone widened by TURN and a crown radius, or within 30 m (its shadow may fall
-  // into view).
+  // into view). In an override pass (sun shadows, GTAO normals) it draws the twins instead (see the top of the file).
   const TURN = 0.14, eye = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }));
   eye.frustumCulled = false; eye.renderOrder = -1e9; group.add(eye);
   const eyePos = new THREE.Vector3(Infinity, 0, 0), eyeFwd = new THREE.Vector3(), p = new THREE.Vector3(), f = new THREE.Vector3();
   eye.onBeforeRender = (renderer, scene, camera) => {
-    if (!camera.isPerspectiveCamera) return; // the sun's depth pass reuses the lists of the last main pass
+    const ov = scene.overrideMaterial;
+    if (ov) {
+      const set = casts[ov.colorWrite === false ? 0 : 1];
+      for (const { m, tw, tier } of twins) { tw.count = m.count; tw.visible = m.visible && m.count > 0; tw.material = set[tier]; }
+      const auto = renderer.autoClear; renderer.autoClear = false;
+      renderer.render(casters, camera);
+      renderer.autoClear = auto;
+      return;
+    }
+    if (!camera.isPerspectiveCamera) return;
     p.setFromMatrixPosition(camera.matrixWorld); camera.getWorldDirection(f);
     if (eyePos.distanceToSquared(p) < (MARGIN / 2) ** 2 && f.dot(eyeFwd) > Math.cos(TURN)) return;
     eyePos.copy(p); eyeFwd.copy(f);
@@ -460,8 +587,9 @@ export function buildTrees(data, heightAt, buildings, ground, far = 1600) { // f
   };
 
   // far cells: hidden past the draw distance or wholly inside the mid range, refilled where they straddle the mid edge
-  const last = new THREE.Vector3(Infinity, 0, 0);
+  const last = new THREE.Vector3(Infinity, 0, 0), t0 = performance.now();
   function update(cam) {
+    T.uEye.value.copy(cam); T.uTime.value = ((performance.now() - t0) / 1000) % 3600;
     if (last.distanceToSquared(cam) < (MARGIN / 2) ** 2) return;
     last.copy(cam);
     for (const c of cells) {

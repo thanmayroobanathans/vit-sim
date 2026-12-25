@@ -61,6 +61,9 @@ class Geo {
 }
 const C = hex => (Array.isArray(hex) ? new THREE.Color(...hex) : new THREE.Color(hex));
 
+// Footprints that are open structures, not rooms: no walls, doorways or ceilings for these.
+const NO_ROOMS = new Set(['ms648']); // SJT's porte-cochère (src/landmarks/sjt.js porch)
+
 export function createInteriors({ buildings, heightAt, data }) {
   const group = new THREE.Group(), live = new Map(), mat = interiorMaterial(), V3 = (x, y, z) => new THREE.Vector3(x, y, z);
   group.name = 'interiors';
@@ -172,7 +175,7 @@ export function createInteriors({ buildings, heightAt, data }) {
     }
     const near = [...new Set(buildings.grid.at(pos.x, pos.z).concat(...[[NEAR, 0], [-NEAR, 0], [0, NEAR], [0, -NEAR]].map(([a, b]) => buildings.grid.at(pos.x + a, pos.z + b))))]
       .map(rec => { const [x0, z0, x1, z1] = rec.box; return { rec, d: Math.hypot(Math.max(x0 - pos.x, 0, pos.x - x1), Math.max(z0 - pos.z, 0, pos.z - z1)) }; })
-      .filter(e => e.d < NEAR && !live.has(e.rec.id) && Math.abs(area(e.rec.rings[0])) >= 50).sort((a, b) => a.d - b.d);
+      .filter(e => e.d < NEAR && !live.has(e.rec.id) && !NO_ROOMS.has(e.rec.id) && Math.abs(area(e.rec.rings[0])) >= 50).sort((a, b) => a.d - b.d);
     pending = near.length > 2 && live.size < KEEP;
     for (const { rec } of near.slice(0, 2)) { // at most two new ones a frame: no long stall
       if (live.size >= KEEP) break;

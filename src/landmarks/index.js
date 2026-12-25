@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { palette, paint, solidMaterial } from '../look.js';
 import exampleTower from './example.js';
-import sjt from './sjt.js';
+import sjt, { porch as sjtPorch } from './sjt.js';
 import tt from './tt.js';
 import mb from './mb.js';
 import smv from './smv.js';
@@ -14,10 +14,14 @@ import gdn from './gdn.js';
 import prp from './prp.js';
 import mgb from './mgb.js';
 import anna from './anna.js';
+import library from './library.js';
+import maingate from './maingate.js';
+import hostel from './hostel.js';
 
 export const LANDMARKS = {
   s4: exampleTower, // "Tower" in data/sample.json. Add yours: w123456789: myLibrary,
   r20995799: sjt, // SJT · Silver Jubilee Tower
+  ms648: sjtPorch, // SJT's porte-cochère (a Microsoft footprint in front of the NW face; an open canopy, not a room)
   r21134208: tt, // TT · Technology Tower
   r14938176: mb, // MB · Main Building
   r20827200: smv, // SMV · Sir M. Visvesvaraya Block
@@ -25,6 +29,16 @@ export const LANDMARKS = {
   w1542862452: prp, // PRP · Pearl Research Park
   w741165347: mgb, // MGB · Mahatma Gandhi Block
   w1548342976: anna, // Anna Auditorium
+  w93175156: library, // Periyar EVR Central Library
+  w1555145366: maingate, // Main Gate: monolith, pylons, gates, booth and the gatehouse (OSM "Main Gate UNI Entrance")
+  // hostels (one parametric builder, per-block settings in hostel.js HOSTELS): men's MH A-J, K-T; ladies' LH
+  r21239227: hostel, w1117413508: hostel, w741164860: hostel, r21239226: hostel, r21358623: hostel, // MH A, B, B Annex, C, D
+  w556539018: hostel, r21358622: hostel, w556539007: hostel, r21358621: hostel, w556538998: hostel, // MH D Annex, E, F, G, H
+  w556538997: hostel, w556539010: hostel, w1117413509: hostel, // MH J, two unnamed OSM dormitories in the MH west cluster
+  r21136438: hostel, r21136436: hostel, r21109571: hostel, w1540238549: hostel, r21109570: hostel, // MH K, L, M, M Annex, N
+  w1539926098: hostel, r21111598: hostel, r21116787: hostel, w1432256652: hostel, w1432256651: hostel, // MH P, Q, R, S, T
+  r20992887: hostel, w370766286: hostel, w1095528323: hostel, w1095528324: hostel, w1557664366: hostel, // LH A, B, G, H, J
+  r21161420: hostel, r21161419: hostel, r21145439: hostel, r21145440: hostel, r21145438: hostel, // LH Mother Teresa, Jhansi Rani, Ida Scudder, Suu Kyi, unnamed
 };
 
 export function buildLandmarks(records, heightAt) {

@@ -1,106 +1,143 @@
-// landmarks/smv.js: SMV · Sir M. Visvesvaraya Block (OSM r20827200), "the Hexagon". The real OSM footprint (a
-// hexagon with a hexagonal central court and six wedge courts round it) is kept exactly; every facade, outer and
-// courtyard, gets the same treatment: recessed grey glass behind proud floor bands and vertical piers, a plinth,
-// a parapet and a flat roof. One draw call.
+// landmarks/smv.js: SMV · Sir M. Visvesvaraya Block (OSM r20827200), "the Hexagon" (opened 1998). The real OSM
+// footprint (a hexagon with a hexagonal central court and six wedge courts round it, and a small entrance projection
+// on the south face) is kept exactly. One draw call.
+//
+// Photos viewed (2026-12-25):
+// - collegedunia gallery "smv.jpg" (1366x910, wide-angle, from the road in front of the entrance face, the hexagon's
+//   neighbouring faces receding at both ends): three storeys (ground + 2) of cream-yellow render; windows in pairs
+//   set deep in the wall, a thin sill ledge under each upper row; a flat white entrance canopy on four square tan
+//   columns over steps and a terracotta-tiled landing; potted greenery along the whole parapet; on the roof over the
+//   entrance a steel-framed sign, red "VIT" on a white board over a long white board with "VELLORE INSTITUTE OF
+//   TECHNOLOGY" in blue.
+// - Esri World Imagery (looked at only): pale grey flat roofs; the porch roof and steps on the south projection.
+// - vit.ac.in SMV page (text): lists Ground to Third floor. The photographed face shows three storeys, so the fourth
+//   level is not modelled (it may be a part of the plan the photo does not show): an open question.
+// Inferred (no photo): the other five faces and the courtyards (same window rhythm), the roof (plain), the sign's
+//   frame and depth, greenery only on the three faces the photo shows.
 import { prism } from './kit.js';
+import { signRects } from './signs.js';
 
-// No photo of SMV itself could be viewed (see report). Colours follow the Vellore campus's older academic blocks:
-// warm off-white bands and piers over dark grey ribbon glass, from "Technology Tower(VIT).jpg" (Commons).
 const COL = {
-  wall: '#e4ddcf', // piers, a shade under the bands (tt.jpg)
-  band: '#eee8dc', // floor bands, parapet, corner piers (tt.jpg)
-  glass: '#4e5b66', // = palette.glass, so a future night-window change can find it
-  base: '#a89a82', roof: '#b4aa98', dark: '#6f665a',
+  wall: '#eadbb2',   // cream-yellow render (smv.jpg, overcast and warm-graded, so the tone is approximate)
+  ledge: '#d9c79b',  // sill ledges, a shade darker (photo: they read as a darker line)
+  reveal: '#dccb9f', // the deep window reveals
+  frame: '#f1ede4',  // window frames
+  glass: '#4e5b66',  // = palette.glass (night windows)
+  base: '#a89a82', roof: '#c9c4b8', coping: '#efe7d2', canopy: '#f2ebd8', column: '#c4946a', landing: '#9e5544',
+  steps: '#c7bba5', door: '#2b2a28', green: '#5d7a38', green2: '#6f8a3e', pot: '#c8bfae', sign: '#f4f4f0',
+  red: '#c0262d', blue: '#2d4f9a', steel: '#7d8287',
 };
+const N = 3, FH = 3.8, SILL = 1.0, HEAD = 2.45, REC = 0.38, PITCH = 3.5, OPEN = 2.3; // storeys (photo), window pairs
 
-export default function smv({ THREE, building, paint, mergeGeometries, material }) {
-  const { rings, base } = building;
-  const N = 4, FH = 3.9, top = base + N * FH; // G+3 at 3.9 m: inferred (OSM says 2 levels, 8.7 m; unverified by photo)
-  const parts = [];
-
-  // Outward (into the air) unit normal per edge of each ring; outer ring and holes alike.
-  const area = r => r.reduce((s, p, i) => { const q = r[(i + 1) % r.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) / 2;
-  const R = rings.map((r, k) => {
-    const sg = (k ? -1 : 1) * Math.sign(area(r)), n = r.length;
-    const nrm = r.map((p, i) => { const q = r[(i + 1) % n], dx = q[0] - p[0], dz = q[1] - p[1], l = Math.hypot(dx, dz) || 1; return [sg * dz / l, -sg * dx / l]; });
-    // vertex i offset by d along the miter of edges i-1 and i (clamped so sharp corners stay sane)
-    const off = (i, d) => { const a = nrm[(i - 1 + n) % n], b = nrm[i]; let mx = a[0] + b[0], mz = a[1] + b[1]; const ml = Math.hypot(mx, mz) || 1; mx /= ml; mz /= ml; const k = d / Math.max(0.35, mx * b[0] + mz * b[1]); return [r[i][0] + mx * k, r[i][1] + mz * k]; };
-    return { r, n, nrm, off };
-  });
-
-  // Triangles straight into arrays, wound to face `want` (so the culled shared material shows the right side).
-  const pos = [], col = [];
-  const C = hex => new THREE.Color(hex);
-  function quad(a, b, c, d, want, color) {
-    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
-    const flip = (uy * vz - uz * vy) * want[0] + (uz * vx - ux * vz) * want[1] + (ux * vy - uy * vx) * want[2] < 0;
-    const tri = flip ? [a, c, b, a, d, c] : [a, b, c, a, c, d];
-    for (const p of tri) { pos.push(...p); col.push(color.r, color.g, color.b); }
+export default function smv({ THREE, building, paint, mergeGeometries, material, palette }) {
+  const { rings, base } = building, top = base + N * FH, GLASS = palette?.glass || COL.glass;
+  const parts = [], pos = [], col = [], add = (g, c) => parts.push(paint(g.index ? g.toNonIndexed() : g, c));
+  const cache = {}, K = hex => (cache[hex] ||= new THREE.Color(hex));
+  function quad(A, B, Cc, D, n, hex) {
+    const ux = B[0] - A[0], uy = B[1] - A[1], uz = B[2] - A[2], vx = Cc[0] - A[0], vy = Cc[1] - A[1], vz = Cc[2] - A[2];
+    const ok = (uy * vz - uz * vy) * n[0] + (uz * vx - ux * vz) * n[1] + (ux * vy - uy * vx) * n[2] >= 0, k = K(hex);
+    for (const p of ok ? [A, B, Cc, A, Cc, D] : [A, Cc, B, A, D, Cc]) { pos.push(...p); col.push(k.r, k.g, k.b); }
   }
-  // A band round every ring between offsets d0 < d1, from y0 to y1: outer face, top and bottom.
-  function band(d0, d1, y0, y1, hex, inner = false) {
-    const c = C(hex);
-    for (const { n, nrm, off } of R) for (let i = 0; i < n; i++) {
-      const j = (i + 1) % n, [nx, nz] = nrm[i];
-      const a0 = off(i, d0), b0 = off(j, d0), a1 = off(i, d1), b1 = off(j, d1);
-      quad([a1[0], y0, a1[1]], [b1[0], y0, b1[1]], [b1[0], y1, b1[1]], [a1[0], y1, a1[1]], [nx, 0, nz], c);
-      quad([a0[0], y1, a0[1]], [b0[0], y1, b0[1]], [b1[0], y1, b1[1]], [a1[0], y1, a1[1]], [0, 1, 0], c);
-      if (y0 > base) quad([a0[0], y0, a0[1]], [b0[0], y0, b0[1]], [b1[0], y0, b1[1]], [a1[0], y0, a1[1]], [0, -1, 0], c);
-      if (inner) quad([a0[0], y0, a0[1]], [b0[0], y0, b0[1]], [b0[0], y1, b0[1]], [a0[0], y1, a0[1]], [-nx, 0, -nz], c);
-    }
-  }
-  // Vertical piers along every edge longer than 3 m: boxes standing `depth` proud of the glass line.
-  function piers(step, w, depth, y0, y1, hex) {
-    for (const { r, n, nrm } of R) for (let i = 0; i < n; i++) {
-      const p = r[i], q = r[(i + 1) % n], L = Math.hypot(q[0] - p[0], q[1] - p[1]);
-      if (L < 3) continue;
-      const cnt = Math.max(1, Math.round(L / step)), ang = Math.atan2(q[1] - p[1], q[0] - p[0]), [nx, nz] = nrm[i];
-      for (let k = 0; k <= cnt; k++) {
-        const t = k / cnt, inset = (k === 0 || k === cnt) ? w : 0; // end piers sit just inside the corner
-        const s = (t * L + (k === 0 ? inset / 2 : k === cnt ? -inset / 2 : 0)) / L;
-        const x = p[0] + (q[0] - p[0]) * s + nx * (depth - 0.3) / 2, z = p[1] + (q[1] - p[1]) * s + nz * (depth - 0.3) / 2;
-        parts.push(paint(new THREE.BoxGeometry(w, y1 - y0, depth + 0.3).rotateY(-ang).translate(x, (y0 + y1) / 2, z), hex));
+  const inside = (x, z) => rings.reduce((c, r) => {
+    for (let i = 0, j = r.length - 1; i < r.length; j = i++)
+      if ((r[i][1] > z) !== (r[j][1] > z) && x < (r[j][0] - r[i][0]) * (z - r[i][1]) / (r[j][1] - r[i][1]) + r[i][0]) c = !c;
+    return c;
+  }, false);
+  const edges = rings.map((r, ri) => r.map((a, i) => {
+    const b = r[(i + 1) % r.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1e-6, t = [(b[0] - a[0]) / L, (b[1] - a[1]) / L];
+    let n = [t[1], -t[0]];
+    if (inside((a[0] + b[0]) / 2 + n[0] * 0.05, (a[1] + b[1]) / 2 + n[1] * 0.05)) n = [-n[0], -n[1]];
+    return { ri, i, a, b, L, t, n };
+  }));
+  const P = (e, s, y, off) => [e.a[0] + e.t[0] * s + e.n[0] * off, y, e.a[1] + e.t[1] * s + e.n[1] * off];
+  const face = (e, s0, s1, ya, yb, off, hex) => quad(P(e, s0, ya, off), P(e, s1, ya, off), P(e, s1, yb, off), P(e, s0, yb, off), [e.n[0], 0, e.n[1]], hex);
+  const ebox = (e, s0, s1, t0, t1, ya, yb, hex) => {
+    const s = (s0 + s1) / 2, t = (t0 + t1) / 2;
+    add(new THREE.BoxGeometry(s1 - s0, yb - ya, t1 - t0).rotateY(Math.atan2(-e.t[1], e.t[0]))
+      .translate(e.a[0] + e.t[0] * s + e.n[0] * t, (ya + yb) / 2, e.a[1] + e.t[1] * s + e.n[1] * t), hex);
+  };
+  const O = edges[0];
+  // the entrance face: the outer edge furthest south (the front of the small projection)
+  const front = O.slice().sort((e, f) => (f.a[1] + f.b[1]) - (e.a[1] + e.b[1]))[0];
+  const south = new Set(O.filter(e => e.n[1] > 0.4)); // the faces the photo shows: the south front and its neighbours
+
+  // ---- facades: per edge and storey, wall pieces round deep openings, each opening a pair of windows (a wall-colour
+  // pier between them), white frames on the glass. Courtyards get the same rhythm with shallower reveals.
+  for (const r of edges) for (const e of r) {
+    if (e.L < 0.3) continue;
+    const inner = e.ri > 0, rec = inner ? 0.2 : REC;
+    for (let k = 0; k < N; k++) {
+      const y0 = base + k * FH, ya = y0 + SILL, yb = y0 + HEAD, y1 = y0 + FH, yLow = k ? y0 : base - 0.5;
+      const isEntry = e === front && k === 0;
+      const nW = e.L < 3 ? 0 : Math.max(1, Math.floor((e.L - 1.0) / PITCH));
+      if (!nW || isEntry) { face(e, 0, e.L, yLow, y1, 0, COL.wall); continue; }
+      const w = Math.min(OPEN, e.L - 1.2), at = [];
+      for (let j = 0; j < nW; j++) at.push(e.L / 2 + (j - (nW - 1) / 2) * PITCH);
+      face(e, 0, e.L, yLow, ya, 0, COL.wall); face(e, 0, e.L, yb, y1, 0, COL.wall);
+      face(e, 0, e.L, ya, yb, -rec, GLASS);
+      quad(P(e, 0, ya, 0), P(e, e.L, ya, 0), P(e, e.L, ya, -rec), P(e, 0, ya, -rec), [0, 1, 0], COL.reveal);
+      quad(P(e, 0, yb, 0), P(e, e.L, yb, 0), P(e, e.L, yb, -rec), P(e, 0, yb, -rec), [0, -1, 0], COL.reveal);
+      let s = 0;
+      for (const c of at) {
+        const sa = c - w / 2, sb = c + w / 2;
+        face(e, s, sa, ya, yb, 0, COL.wall);
+        quad(P(e, sa, ya, 0), P(e, sa, yb, 0), P(e, sa, yb, -rec), P(e, sa, ya, -rec), [e.t[0], 0, e.t[1]], COL.reveal);
+        quad(P(e, sb, ya, 0), P(e, sb, yb, 0), P(e, sb, yb, -rec), P(e, sb, ya, -rec), [-e.t[0], 0, -e.t[1]], COL.reveal);
+        face(e, c - 0.14, c + 0.14, ya, yb, -rec + 0.12, COL.wall);                   // the pier between the pair
+        for (const d of [-w / 4 - 0.07, w / 4 + 0.07]) face(e, c + d - 0.03, c + d + 0.03, ya, yb, -rec + 0.02, COL.frame); // mullions
+        s = sb;
       }
+      face(e, s, e.L, ya, yb, 0, COL.wall);
+      if (!inner && k > 0 && e.L > 3) ebox(e, 0.3, e.L - 0.3, -0.05, 0.16, ya - 0.14, ya, COL.ledge); // sill ledge (photo)
     }
   }
 
-  band(-0.3, 0, base - 0.5, top, COL.glass);                     // the glass line (walls behind are never seen)
-  band(-0.3, 0.45, base - 0.5, base + 0.9, COL.base);           // plinth and ground-floor sill
-  for (let k = 1; k < N; k++) band(-0.3, 0.3, base + k * FH - 1.0, base + k * FH + 0.9, COL.band); // lintel + slab + sill
-  band(-0.3, 0.35, top - 1.0, top + 1.1, COL.band, true);        // top lintel and parapet (inner face seen from above)
-  band(-0.3, 0.42, top + 1.1, top + 1.25, COL.dark, true);        // parapet coping
-  piers(3.8, 0.35, 0.45, base + 0.9, top - 1.0, COL.wall);
-  parts.push(paint(prism(THREE, rings, top - 0.2, top + 0.25), COL.roof)); // flat roof, inside the parapet
-
-  // The hexagon's six corners (outer vertices between two long edges): a hexagonal pier standing above the parapet,
-  // and a stair/lift headhouse on the roof behind every other one (inferred, after TT's roof towers in tt.jpg).
-  let hk = 0;
-  R[0].r.forEach((p, i) => {
-    const { r, n, nrm, off } = R[0], q = r[(i + 1) % n], m = r[(i - 1 + n) % n];
-    if (Math.hypot(q[0] - p[0], q[1] - p[1]) < 10 || Math.hypot(p[0] - m[0], p[1] - m[1]) < 10) return;
-    const [cx, cz] = off(i, 0.25), [ix, iz] = off(i, -7), a = Math.atan2(cz - iz, cx - ix);
-    parts.push(paint(new THREE.CylinderGeometry(1.5, 1.6, top + 2.2 - base + 0.5, 6).rotateY(Math.PI / 2 - a).translate(cx, (top + 2.2 + base - 0.5) / 2, cz), COL.band));
-    parts.push(paint(new THREE.CylinderGeometry(1.75, 1.75, 0.3, 6).rotateY(Math.PI / 2 - a).translate(cx, top + 2.35, cz), COL.dark));
-    if (hk++ % 2 === 0) {
-      parts.push(paint(new THREE.BoxGeometry(5, 3.4, 4.5).rotateY(-a).translate(ix, top + 1.7, iz), COL.band));
-      parts.push(paint(new THREE.BoxGeometry(5.5, 0.3, 5).rotateY(-a).translate(ix, top + 3.55, iz), COL.dark));
+  // ---- plinth (flush: the interiors' doorways stand on the footprint line), roof, parapet with coping
+  add(prism(THREE, rings, base - 0.6, base + 0.04), COL.base);
+  add(prism(THREE, rings, top - 0.2, top), COL.roof);
+  for (const r of edges) for (const e of r) {
+    if (e.L < 0.05) continue;
+    ebox(e, 0, e.L, -0.25, 0, top, top + 1.0, COL.wall);
+    ebox(e, -0.05, e.L + 0.05, -0.3, 0.08, top + 1.0, top + 1.1, COL.coping);
+    if (e.ri === 0) ebox(e, 0, e.L, 0, 0.1, top - 0.35, top, COL.coping); // the roof-line band (photo: a thin lip)
+  }
+  // potted greenery behind the parapet along the photographed faces: irregular shrub masses in a row of planters
+  let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (const e of south) {
+    if (e.L < 6) continue;
+    ebox(e, 0.4, e.L - 0.4, -1.1, -0.35, top, top + 0.55, COL.pot);
+    for (let s = 0.6; s < e.L - 1.2; s += 1.4 + rnd() * 0.8) {
+      const w = 0.8 + rnd() * 0.9, h = 0.5 + rnd() * 0.9;
+      ebox(e, s, Math.min(e.L - 0.5, s + w), -1.05, -0.35, top + 0.55, top + 0.55 + h, rnd() < 0.5 ? COL.green : COL.green2);
     }
-  });
+  }
 
-  // Entrance porch at the footprint's one projection (the south notch, its outermost edge): canopy on two columns, steps.
-  const o = rings[0];
-  let fi = 0; o.forEach((p, i) => { const q = o[(i + 1) % o.length]; if (p[1] + q[1] > o[fi][1] + o[(fi + 1) % o.length][1]) fi = i; });
-  const fa = o[fi], fb = o[(fi + 1) % o.length], fx = (fa[0] + fb[0]) / 2, fz = (fa[1] + fb[1]) / 2, fw = Math.hypot(fb[0] - fa[0], fb[1] - fa[1]);
-  const [pnx, pnz] = R[0].nrm[fi], pang = Math.atan2(fb[1] - fa[1], fb[0] - fa[0]), PD = 3.6, ch = base + FH + 0.2;
-  const at = (g, along, out, y) => g.rotateY(-pang).translate(fx + Math.cos(pang) * along + pnx * out, y, fz + Math.sin(pang) * along + pnz * out);
-  parts.push(paint(at(new THREE.BoxGeometry(fw + 2.4, 0.55, PD + 1), 0, PD / 2 - 0.5, ch), COL.band));          // canopy slab
-  for (const s of [-1, 1]) parts.push(paint(at(new THREE.CylinderGeometry(0.32, 0.32, ch - base, 10), s * (fw / 2 + 0.4), PD - 0.5, (ch + base) / 2), COL.wall));
-  for (let k = 0; k < 3; k++) parts.push(paint(at(new THREE.BoxGeometry(fw + 1.6 - k * 0.4, 0.5, PD + 1.6 - k * 0.5), 0, (PD + 1.6 - k * 0.5) / 2 - 0.5, base - 0.25 + k * 0.17), COL.base)); // steps
+  // ---- the entrance on the south projection: flat canopy on four square tan columns, steps, a tiled landing
+  {
+    const e = front, L = e.L, c = L / 2, CW = 14, CD = 5.2, ct = base + FH + 0.6;
+    ebox(e, c - CW / 2, c + CW / 2, -0.2, CD, ct, ct + 0.75, COL.canopy);                 // canopy slab and fascia
+    ebox(e, c - CW / 2 + 0.2, c + CW / 2 - 0.2, 0, CD - 0.2, ct - 0.18, ct, COL.coping); // soffit lip
+    for (const s of [c - 4.6, c - 2.2, c + 2.2, c + 4.6]) ebox(e, s - 0.35, s + 0.35, CD - 1.3, CD - 0.6, base - 0.3, ct, COL.column);
+    for (let k = 0; k < 4; k++) ebox(e, c - 4.0 + k * 0.1, c + 4.0 - k * 0.1, 0.02, 2.6 - k * 0.45, base - 0.4, base + 0.08 + k * 0.16, k ? COL.steps : COL.landing);
+    ebox(e, c - 2.6, c + 2.6, -0.02, 0.04, base + 0.6, base + 3.2, COL.door);              // the dark doorway behind
+    ebox(e, -0.2, L + 0.2, 0, 0.12, base + FH - 0.4, base + FH - 0.1, COL.coping);         // a lintel band over the lobby
+  }
+  // ---- the roof sign over the entrance: red "VIT" on a white board above "VELLORE INSTITUTE OF TECHNOLOGY" in blue
+  {
+    const e = front, c = e.L / 2, t0 = -5.4, y0 = top + 1.5, W1 = 17.2, W2 = 3.6; // over the main roof, behind the lobby
+    const dir = Math.sign(e.t[0] * e.n[1] - e.t[1] * e.n[0]) || 1; // +1 when s runs to the right of someone facing the sign
+    for (const s of [c - 7.8, c - 2.6, c + 2.6, c + 7.8]) ebox(e, s - 0.06, s + 0.06, t0 - 0.5, t0 - 0.38, top, y0 + 1.25, COL.steel);
+    for (const s of [c - 1.2, c + 1.2]) ebox(e, s - 0.06, s + 0.06, t0 - 0.5, t0 - 0.38, top, y0 + 2.5, COL.steel);
+    ebox(e, c - W1 / 2, c + W1 / 2, t0 - 0.12, t0, y0 + 0.2, y0 + 1.25, COL.sign);
+    ebox(e, c - W2 / 2, c + W2 / 2, t0 - 0.12, t0, y0 + 1.35, y0 + 2.55, COL.sign);
+    for (const [s0, ya, s1, yb] of signRects('VELLORE INSTITUTE OF TECHNOLOGY', 0.62)) face(e, c + dir * s0, c + dir * s1, y0 + 0.42 + ya, y0 + 0.42 + yb, t0 + 0.02, COL.blue);
+    for (const [s0, ya, s1, yb] of signRects('VIT', 0.9)) face(e, c + dir * s0, c + dir * s1, y0 + 1.5 + ya, y0 + 1.5 + yb, t0 + 0.02, COL.red);
+  }
 
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  const geo = mergeGeometries([g, ...parts.map(p => { const q = p.index ? p.toNonIndexed() : p; q.deleteAttribute('uv'); q.deleteAttribute('normal'); return q; })]);
+  const geo = mergeGeometries([g, ...parts.map(p => { p.deleteAttribute('uv'); if (p.attributes.normal) p.deleteAttribute('normal'); return p; })]);
   geo.computeVertexNormals(); // non-indexed: flat faces
   return new THREE.Mesh(geo, material);
 }

@@ -24,6 +24,8 @@ import { buildGrass } from './grass.js';
 import { buildProps } from './props.js';
 import { buildWater } from './water.js';
 import { buildRail } from './rail.js';
+import { buildDetails } from './details.js';
+import { buildLife } from './life.js';
 import { createInteriors } from './interiors.js';
 import { inside } from './geom.js';
 import { applyTime, U } from './look.js';
@@ -120,7 +122,9 @@ async function main() {
   scene.add(trees.group, sky.mesh);
   const ctx = { THREE, data, heightAt, buildings, ground, preset, scene };
   const rail = buildRail(ctx);
-  const extras = [buildGrass(ctx), buildProps(ctx), buildWater(ctx), rail]; // look-pass modules, one owner each
+  const details = buildDetails(ctx); // roof plant, sunshades, kerbs and road paint near the camera (LOD cells)
+  const life = buildLife(ctx); // students, buses, cabs, cyclists, parked two-wheelers, gate-road traffic (life.js)
+  const extras = [buildGrass(ctx), buildProps(ctx), buildWater(ctx), rail, details, life]; // look-pass modules, one owner each
   for (const e of extras) scene.add(e.group);
   const shadows = createShadows(renderer, scene, P.shadowMap, { hide: [sky.mesh], size: P.shadowSize || 180 });
   const detail = loadDetail(renderer, preset);
@@ -353,13 +357,13 @@ async function main() {
     if (timeChoice === 'cycle') hour = (hour + dt / 60) % 24;
     applyTime(playing || fixed !== null ? hour : TIMES.golden);
     const fc = window.toolkit?.freeCam; // debug: a free camera { pos: [x, y, z], at: [x, y, z] }
-    if (playing) { if (!maps.isOpen()) { interiors.update(player.pos); player.update(dt); rail.collide(player.pos); } dashTick(dt); } else flyover(dt);
+    if (playing) { if (!maps.isOpen()) { interiors.update(player.pos); player.update(dt); rail.collide(player.pos); life.collide(player.pos); } dashTick(dt); } else flyover(dt);
     if (fc) { camera.position.set(...fc.pos); camera.lookAt(...fc.at); }
     if (playing) { // indoors in a landmark: hide its outside model (its own floor slabs would cover the ceiling)
       const inId = interiors.insideOf(player.pos.x, player.pos.z) || interiors.insideOf(camera.position.x, camera.position.z);
       for (const o of landmarks.group.children) o.visible = o.name !== `landmark:${inId}`;
     }
-    sky.update(camera.position); trees.update(camera.position); for (const e of extras) e.update(camera, dt); shadows.update(camera);
+    sky.update(camera.position); trees.update(camera.position); for (const e of extras) e.update(camera, dt, hour); shadows.update(camera);
     if (playing) {
       const now = performance.now();
       updatePlace(now); maps.drawMini(now);
@@ -368,10 +372,10 @@ async function main() {
     }
     post.render(dt);
   };
-  const info = { name, preset, gpu: gpuName, look: () => lookChoice, detail: detail.stats, post: post.stats, shadows: shadows.stats, grass: extras[0].stats, props: extras[1].stats, water: extras[2].stats, rail: rail.stats, interiors: interiors.stats, buildings: buildings.stats, landmarks: landmarks.stats, trees: trees.stats, places: places.list.length };
+  const info = { name, preset, gpu: gpuName, look: () => lookChoice, detail: detail.stats, post: post.stats, shadows: shadows.stats, grass: extras[0].stats, props: extras[1].stats, water: extras[2].stats, rail: rail.stats, details: details.stats, life: life.stats, interiors: interiors.stats, buildings: buildings.stats, landmarks: landmarks.stats, trees: trees.stats, places: places.list.length };
   if (qs.has('debug')) {
     installDebug({ renderer, frame, player, heightAt, info });
-    Object.assign(window.toolkit, { dash, startDash, stopDash, rail, interiors }); // Class Dash and the railway, for bot playtests
+    Object.assign(window.toolkit, { dash, startDash, stopDash, rail, interiors, scene, camera }); // Class Dash and the railway, for bot playtests
     const r = renderer.info; // for the qa-release canvas inspector
     Object.defineProperty(window, '__THREE_GAME_DIAGNOSTICS__', { get: () => ({ renderer: { calls: r.render.calls, triangles: r.render.triangles, geometries: r.memory.geometries, textures: r.memory.textures } }) });
   }

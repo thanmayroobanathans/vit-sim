@@ -10,6 +10,10 @@
 //   white frame with a white centre pilaster, a low hipped cap behind it, and a gabled entrance porch at ground level;
 // - two plant rooms on the roof and a lattice telecom mast beside the eastern one.
 // Inferred (no photo): the south face (mirrors the north bay rhythm), the courtyard walls, the roof surface.
+// Later checks (2026-12-25): collegedunia "campus.jpg" (from the road with the red-roofed walkway, an end of TT over the
+// trees) confirms the white stepped ends and the dark slots and shows a solid ~1 m white parapet on every terrace (now
+// modelled; its zigzag plan is not). A collegedunia thumbnail is the same view as the Commons photo. vit.ac.in's TT page
+// (text) lists Ground to Seventh floor (8 levels) while its text says 7 floors; the photo's 7 storeys are kept.
 //
 // The plan is the OSM footprint (outer ring + 4 courtyards), unchanged. It is rectilinear in a frame rotated ~8 deg, so
 // everything is built in that local frame (u along the long axis, v across, north = -v) and rotated back at the end.
@@ -109,6 +113,13 @@ export default function build({ THREE, building, palette, paint, mergeGeometries
     const roof = k === N - 1 || EAST[k + 1] !== EAST[k] || WEST[k + 1] !== WEST[k];
     slab(offset(r, 0.6), hs.map(h => offset(h, -0.35)), top - 0.5, top + 0.05, BAND);           // ledge band
     if (roof) slab(r, hs, top + 0.05, top + 0.12, ROOF);                                       // roof / terrace deck
+    // terrace parapets (collegedunia "campus.jpg", 2026-12-25: each step of the ends is edged by a solid white upstand
+    // ~1 m high, not a thin ledge): a 1.1 m band over the strip each end steps back by at the next storey
+    if (k < N - 1) for (const [ta, tb] of [[ua, u0 + WEST[k + 1]], [u1 - EAST[k + 1], ub]]) {
+      if (tb - ta < 0.5) continue;
+      const strip = clip(outer, ta - 0.6, tb + 0.6);
+      if (strip.length > 2) slab(offset(strip, 0.6), [], top + 0.05, top + 1.15, BAND);
+    }
   }
   const H = N * S;
   slab(offset(clip(outer, ...tiers[N - 1]), 0.6), holes.map(h => offset(h, -0.35)), H, H + 1.0, BAND); // roof parapet
