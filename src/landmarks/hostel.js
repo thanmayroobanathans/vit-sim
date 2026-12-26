@@ -198,7 +198,7 @@ export const HOSTELS = {
 export const HOSTEL_IDS = Object.keys(HOSTELS);
 
 // ---------------------------------------------------------------- the builder
-export default function hostel({ THREE, building, heightAt, palette, material }) {
+export default function hostel({ THREE, building, heightAt, palette, material, colliders = null }) {
   const spec = HOSTELS[building.id] || { fam: 'chajja' };
   const F = { ...FAM[spec.fam], ...spec }; F.win = { ...FAM[spec.fam].win, ...spec.win };
   if (spec.tone) F.wall = spec.tone;
@@ -241,6 +241,7 @@ export default function hostel({ THREE, building, heightAt, palette, material })
   const ang = plan ? plan.ang : Math.atan2(longest.t[1], longest.t[0]);
   const fits = (x, z, hu, hv, a, m = 0.9) => { const c = Math.cos(a), s = Math.sin(a); for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, 0], [0, -1], [0, 1], [-1, 0], [1, 0]]) { const px = x + (u * (hu + m)) * c - (v * (hv + m)) * s, pz = z + (u * (hu + m)) * s + (v * (hv + m)) * c; if (!insideRings(rings, px, pz)) return false; } return true; };
 
+  const posts = new Map(); // porte-cochere columns and portal piers for colliders.js, the same at every detail level
   function build(level) {
     const P = [], C = [];
     // detail steps: 1 courtyard windows painted flat, hood sides off; 2 no sills, hood tops off; 3 no hoods; 4 flush windows
@@ -571,8 +572,9 @@ export default function hostel({ THREE, building, heightAt, palette, material })
       const { e, s, gy } = entry, ty = (F.entrance === 'fascia' || F.entrance === 'arch') ? 3.6 : 4.4;
       const Wd = Math.min(e.L - 1, F.entrance === 'arch' ? 6.4 : 9), Dp = F.entrance === 'arch' ? 3.2 : 7.5, yb = gy + ty, sA = s - Wd / 2, sB = s + Wd / 2;
       const col = F.col, can = F.canopy;
-      const sq = (sc, dc, w, c) => ebox(e, sc - w, sc + w, gy - 0.4, yb, dc - w, dc + w, c, { back: true, bottom: false });
-      const round = (sc, dc, r, c) => { const p = at(e, sc, 0, dc); cyl(p[0], p[2], r, gy - 0.4, yb, 12, c, false); };
+      const post = (sc, dc, r) => { const p = at(e, sc, 0, dc); posts.set(`${p[0].toFixed(1)},${p[2].toFixed(1)}`, { x: p[0], z: p[2], r }); };
+      const sq = (sc, dc, w, c) => { post(sc, dc, w * 1.2); ebox(e, sc - w, sc + w, gy - 0.4, yb, dc - w, dc + w, c, { back: true, bottom: false }); };
+      const round = (sc, dc, r, c) => { post(sc, dc, r); const p = at(e, sc, 0, dc); cyl(p[0], p[2], r, gy - 0.4, yb, 12, c, false); };
       if (F.entrance === 'slab' || F.entrance === 'columns') {
         ebox(e, sA, sB, yb, yb + 0.6, 0, Dp, can, { back: false });
         ebox(e, sA - 0.05, sB + 0.05, yb + 0.6, yb + 0.75, 0, Dp + 0.05, F.trim, { back: false, bottom: false });
@@ -595,6 +597,7 @@ export default function hostel({ THREE, building, heightAt, palette, material })
         const pw = 0.9, yt = yb + 2.3;
         ebox(e, sA, sA + pw, gy - 0.4, yt, 0, Dp, F.trim, { bottom: false });
         ebox(e, sB - pw, sB, gy - 0.4, yt, 0, Dp, F.trim, { bottom: false });
+        for (const sc of [sA + pw / 2, sB - pw / 2]) for (let dc = pw / 2; dc < Dp; dc += pw * 0.8) post(sc, Math.min(dc, Dp - pw / 2), pw / 2); // the portal's piers
         const seg = 10, ya = yb - 0.4;
         for (let j = 0; j < seg; j++) {
           const u0 = j / seg, u1 = (j + 1) / seg, sa = sA + pw + u0 * (Wd - 2 * pw), sb = sA + pw + u1 * (Wd - 2 * pw);
@@ -659,6 +662,7 @@ export default function hostel({ THREE, building, heightAt, palette, material })
   let nearLevel = 0;
   for (; nearLevel <= 4; nearLevel++) { nearB = build(nearLevel); if (nearB.tris <= NEAR_BUDGET) break; }
   const farB = build(9);
+  if (colliders) for (const p of posts.values()) colliders.circle({ ...p, tag: 'hostel porch column' });
   let ox = 0, oz = 0; for (const [x, z] of outer) { ox += x; oz += z; } ox /= outer.length; oz /= outer.length;
   const lod = new THREE.LOD();
   for (const [b, dist] of [[nearB, 0], [farB, LOD_FAR]]) {

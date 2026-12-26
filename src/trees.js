@@ -388,7 +388,9 @@ function treeMaterial([lo, hi, bLo, bHi], pass = 0) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-export function buildTrees(data, heightAt, buildings, ground, far = 1600) { // far: draw distance (quality preset)
+// trunk radius at the foot per species at scale 1 (the models' bark tubes: neem, rain, gulmohar, ashoka, palm)
+const TRUNK = [0.22, 0.4, 0.3, 0.22, 0.2];
+export function buildTrees(data, heightAt, buildings, ground, far = 1600, colliders = null) { // far: draw distance (quality preset); colliders.js: every trunk blocks
   const R = lodRanges(far), ranges = [0, 1, 2].map(k => tierRange(k, R)), r = rng(42);
   const inBuilding = (x, z) => buildings.grid.at(x, z).some(b => inside(b.rings, x, z));
   const free = (x, z) => !ground.blocked(x, z) && ![[0, 0], [2.5, 0], [-2.5, 0], [0, 2.5], [0, -2.5]].some(([a, b]) => inBuilding(x + a, z + b));
@@ -466,6 +468,7 @@ export function buildTrees(data, heightAt, buildings, ground, far = 1600) { // f
     q.setFromAxisAngle(UP, r() * Math.PI * 2);
     m4.compose(new THREE.Vector3(t.x, y, t.z), q, new THREE.Vector3(s, sy, s)).toArray(mats, i * 16);
     pos.set([t.x, y, t.z], i * 3); // the instance origin: the shader measures the same distance
+    colliders?.circle({ x: t.x, z: t.z, r: TRUNK[t.k] * s * 1.05, y0: y - 1, tag: 'tree' }); // the trunk only: crowns are walked under
     // hue: cool blue-greens, a few warmer, never yellow (hue >= 0.25); value and saturation per tree. Stored as a
     // ratio to the species colour (the leaf atlas holds the colour itself).
     const L = leaf[t.k]; L.getHSL(hsl);

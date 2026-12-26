@@ -212,8 +212,9 @@ export default function build({ THREE, building, palette, paint, mergeGeometries
 // The porte-cochère at the foot of the clad bay (Microsoft footprint ms648, 14.5 x 15 m). Photos: a flat canopy with
 // a deep dark grey panelled fascia, a darker soffit, square grey-clad columns, the drive running through it; the
 // "25" (silver jubilee) monument, a dark granite slab, under its west side. Heights inferred (fascia top ~6.6 m).
-export function porch({ THREE, building, paint, mergeGeometries, material }) {
+export function porch({ THREE, building, paint, mergeGeometries, material, colliders = null }) {
   const r = building.rings[0], y0 = building.base, parts = [], add = (g, c) => parts.push(paint(g.index ? g.toNonIndexed() : g, c));
+  building.open = true; // an open canopy: its footprint does not block (player.js, balls.js); its columns do (below)
   // the back edge is the one nearest the tower (SJT's centre, from the OSM footprint): u along it, v away from it
   const sjt = [1486, 104];
   const es = r.map((a, i) => { const b = r[(i + 1) % r.length]; return { a, b, m: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] }; });
@@ -232,7 +233,9 @@ export function porch({ THREE, building, paint, mergeGeometries, material }) {
   for (let v = 1.2; v < D; v += 2.4) for (const u of [-0.44, L + 0.39]) box(u, u + 0.05, v - 0.04, v + 0.04, top - fas + 0.05, top - 0.05, JOINT);
   box(0.5, L - 0.5, 1.0, D - 0.5, top, top + 0.12, '#5a6064');         // roof deck, a step up behind the fascia
   for (const [u, v] of [[0.6, D - 0.6], [L - 0.6, D - 0.6], [0.6, D * 0.45], [L - 0.6, D * 0.45], [0.6, 0.9], [L - 0.6, 0.9]])
-    box(u - 0.4, u + 0.4, v - 0.4, v + 0.4, -0.3, top - fas - 0.25, COLM); // square clad columns
+  { box(u - 0.4, u + 0.4, v - 0.4, v + 0.4, -0.3, top - fas - 0.25, COLM); // square clad columns
+    colliders?.box({ x: back.a[0] + t[0] * u + n[0] * v, z: back.a[1] + t[1] * u + n[1] * v, hx: 0.4, hz: 0.4, yaw: Math.atan2(t[1], t[0]), tag: 'sjt porch column' }); }
+  colliders?.box({ x: back.a[0] + t[0] * 2.25 + n[0] * (D - 2.9), z: back.a[1] + t[1] * 2.25 + n[1] * (D - 2.9), hx: 0.65, hz: 0.3, yaw: Math.atan2(t[1], t[0]), tag: 'sjt 25 monument' });
   // the "25" monument: a dark granite slab with the numerals in steel, under the west side
   box(1.6, 2.9, D - 3.2, D - 2.6, -0.3, 2.6, '#26282a');
   const geo = mergeGeometries(parts.map(p => { p.deleteAttribute('uv'); p.deleteAttribute('normal'); return p; }));

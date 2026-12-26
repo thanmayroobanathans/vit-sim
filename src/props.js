@@ -31,6 +31,21 @@ export function nearest(rows, cx, cz, r, max) {
   return hits.sort((a, b) => a[0] - b[0]).slice(0, max).map(h => h[1]);
 }
 
+// The solids the player and balls bump into (colliders.js shapes; its yaw turns the other way from three's rotation.y),
+// sized from models() below: lamp plinth, garden post, bench, bin, cycle rack, bollard, name sign. top: height (m)
+// above the ground, so a jump can clear the low ones.
+export function propSolids(rows, signs = []) {
+  const out = [], each = (kind, f) => { const r = rows[kind] || []; for (let i = 0; i < r.length; i += 3) out.push(f(r[i], r[i + 1], r[i + 2])); };
+  each('lamp', (x, z) => ({ t: 'circle', x, z, r: 0.2, tag: 'lamp' }));
+  each('garden', (x, z) => ({ t: 'circle', x, z, r: 0.08, top: 1.1, tag: 'lamp' }));
+  each('bench', (x, z, yaw) => ({ t: 'box', x, z, hx: 0.92, hz: 0.25, yaw: -yaw, top: 0.88, tag: 'bench' }));
+  each('bin', (x, z) => ({ t: 'circle', x, z, r: 0.25, top: 0.84, tag: 'bin' }));
+  each('rack', (x, z, yaw) => ({ t: 'box', x, z, hx: 1.52, hz: 0.05, yaw: -yaw, top: 0.8, tag: 'rack' }));
+  each('bollard', (x, z) => ({ t: 'circle', x, z, r: 0.11, top: 0.8, tag: 'bollard' }));
+  for (const s of signs) out.push({ t: 'box', x: s.x, z: s.z, hx: (SIGN_W + 0.3) / 2, hz: 0.18, yaw: -s.r, top: SIGN_Y + SIGN_H, tag: 'sign' });
+  return out;
+}
+
 // Text atlas grid for n names: cells of cw x ch pixels, as many columns as fit in maxW. uv(i) = [u0, v0, u1, v1]
 // for a texture with flipY (v = 1 is the canvas top), inset by `pad` pixels so mipmaps do not bleed between cells.
 export function atlasLayout(n, cw, ch, maxW = 2048, pad = 2) {
@@ -208,7 +223,7 @@ function poolMesh(THREE, look, spots, heightAt) {
 
 // ---- build ----------------------------------------------------------------------------------------------------------
 
-export function buildProps({ THREE, data, heightAt, preset }) {
+export function buildProps({ THREE, data, heightAt, preset, colliders = null }) {
   const group = new THREE.Group(), stats = { loaded: false, drawCalls: 0, triangles: 0 };
   group.name = 'props';
   const range = RANGE[preset] || RANGE.low, live = [];
@@ -236,6 +251,8 @@ export function buildProps({ THREE, data, heightAt, preset }) {
       parts.push(g.applyMatrix4(place(s.x, s.z, s.r)));
     });
     if (parts.length) { const street = new THREE.Mesh(concat(THREE, parts), material); street.name = 'street'; group.add(street); stats.triangles += tri(street.geometry); }
+    if (colliders) for (const s of propSolids(rows, signs)) { const y = heightAt(s.x, s.z); colliders[s.t]({ ...s, y0: y - 1, y1: s.top ? y + s.top : Infinity }); }
+    stats.solids = colliders ? propSolids(rows, signs).length : 0;
 
     // 1-2. lamps: instanced, nearest ones only
     const spots = [];

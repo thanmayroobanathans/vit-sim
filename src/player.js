@@ -12,6 +12,10 @@
 //   march along the view ray against the same footprints), snapping in fast and easing back out.
 // - showcase(dt) poses the student facing the camera for the title's Customize screen; setLook() changes and saves
 //   the look (character.js / student.js).
+// - Static solids (colliders.js: tree trunks, lamp posts, benches, bins, gate pillars, booths, parked vehicles) push
+//   the player out after the footprints, on foot (r 0.3) and on the bike (r 0.45, a bigger body); the move is split
+//   into steps of at most 0.15 m so nothing is passed through at run or bike speed. Riding square into something
+//   stops the bike dead and rocks it back; a glancing hit bleeds speed. The camera pulls in before a trunk or pillar.
 // - B (or the touch bike button) gets on or off the bicycle (bike.js). Riding keeps a speed that builds and fades,
 //   steers toward the stick or keys at a rate that slows with speed, pedals by distance (ride.js leg IK), and the
 //   camera sits a little further back and swings round behind the bike when you are not turning it yourself.
@@ -20,14 +24,15 @@ import { inside, closest } from './geom.js';
 import { buildCharacter, loadLook, saveLook, leanAngle } from './character.js';
 import { buildBike } from './bike.js';
 import { BIKE, approach, turnRate, turnToward, crankAdvance } from './ride.js';
+import { sweep } from './physics.js';
 
-const R = 0.35, WALK = 2.1, SPRINT = 7.5, DIST = 4.5, EYE = 1.55, BIKE_DIST = 5.1;
+const R = 0.35, R_FOOT = 0.3, R_BIKE = 0.45, STEP = 0.15, WALK = 2.1, SPRINT = 7.5, DIST = 4.5, EYE = 1.55, BIKE_DIST = 5.1;
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 
-export function createPlayer({ camera, dom, heightAt, buildings, intent = { x: 0, y: 0, run: false, lookX: 0, lookY: 0, jump: false, bike: false }, onRide = () => {}, interiors = null }) {
+export function createPlayer({ camera, dom, heightAt, buildings, intent = { x: 0, y: 0, run: false, lookX: 0, lookY: 0, jump: false, bike: false }, onRide = () => {}, interiors = null, colliders = null }) {
   const pos = new THREE.Vector3(0, heightAt(0, 0), 0);
   const st = { yaw: 0, camYaw: 0, camPitch: -0.18, vy: 0, ground: true, phase: 0, camDist: DIST, sprint: false,
-    bike: false, v: 0, crank: 0, lookAt: 0, turn: 0, lean: 0, spin: 0 };
+    bike: false, v: 0, crank: 0, lookAt: 0, turn: 0, lean: 0, spin: 0, vx: 0, vz: 0, bump: 0 };
   const keys = new Set();
 
   // character: the customisable student (character.js), its look saved in localStorage; the bike beside it
@@ -65,7 +70,7 @@ export function createPlayer({ camera, dom, heightAt, buildings, intent = { x: 0
   };
   function collide() {
     for (const b of near(pos.x, pos.z)) {
-      if (pos.y > b.top - 0.2 || pos.y + 1.8 < b.base - 2) continue;
+      if (b.open || pos.y > b.top - 0.2 || pos.y + 1.8 < b.base - 2) continue; // open: a canopy on columns (colliders)
       const plan = interiors?.planOf(b); // a building we can walk into: its walls, with their doorways, not its footprint
       if (plan) { for (const w of plan.walls) pushOff(w.a[0], w.a[1], w.b[0], w.b[1]); continue; }
       let best = null;
@@ -80,7 +85,11 @@ export function createPlayer({ camera, dom, heightAt, buildings, intent = { x: 0
       pos.x = best[0] + nx * s * R; pos.z = best[1] + nz * s * R;
     }
   }
-  const solid = (x, y, z) => y < heightAt(x, z) + 0.25 || [...buildings.grid.at(x, z)].some(b => y < b.top + 0.7 && y > b.base - 3 && !interiors?.planOf(b) && inside(b.rings, x, z));
+  const solids = () => { if (colliders) colliders.push(pos, st.bike ? R_BIKE : R_FOOT, st.bike ? 1.9 : 1.7); };
+  // camera: a small probe against the same solids (trunks, pillars, booths; bollards are below the camera anyway)
+  const probe = { x: 0, y: 0, z: 0 };
+  const camHit = (x, y, z) => { if (!colliders) return false; probe.x = x; probe.y = y - 0.1; probe.z = z; return colliders.push(probe, 0.12, 0.2) > 0; };
+  const solid = (x, y, z) => y < heightAt(x, z) + 0.25 || [...buildings.grid.at(x, z)].some(b => !b.open && y < b.top + 0.7 && y > b.base - 3 && !interiors?.planOf(b) && inside(b.rings, x, z));
 
   const fwd = new THREE.Vector3(), right = new THREE.Vector3(), move = new THREE.Vector3();
   function update(dt) {
@@ -120,9 +129,19 @@ export function createPlayer({ camera, dom, heightAt, buildings, intent = { x: 0
       const want = Math.atan2(-move.x, -move.z); // turn toward where it walks
       st.yaw += Math.atan2(Math.sin(want - st.yaw), Math.cos(want - st.yaw)) * Math.min(1, dt * 12);
     }
-    const bx = pos.x, bz = pos.z;
-    collide();
-    if (st.bike && Math.hypot(pos.x - bx, pos.z - bz) > 0.01) st.v *= Math.pow(0.05, dt); // scraping a wall bleeds speed
+    // collide in steps of at most STEP m: footprints and interior walls, then the static solids
+    const dx = pos.x - x0, dz = pos.z - z0;
+    pos.x = x0; pos.z = z0;
+    const [ox, oz] = sweep(pos, dx, dz, st.bike ? R_BIKE : R_FOOT, st.bike ? 1.9 : 1.7, colliders, collide, STEP), o = Math.hypot(ox, oz); // (ox, oz): how far the solids held us back
+    if (st.bike && o > 0.01) {
+      const into = (Math.sin(st.yaw) * ox + Math.cos(st.yaw) * oz) / o; // 1: square on (forward is -sin, -cos)
+      if (into > 0.6 && st.v > 2.5) { // a trunk, post or wall head on: stop dead and rock back a little
+        const back = Math.min(0.3, st.v * 0.035);
+        pos.x += Math.sin(st.yaw) * back; pos.z += Math.cos(st.yaw) * back; collide(); solids();
+        st.v = 0; st.bump = performance.now();
+      } else st.v *= Math.pow(0.05, dt * (0.4 + into)); // scraping along it bleeds speed, more the squarer
+    }
+    st.vx = (pos.x - x0) / dt; st.vz = (pos.z - z0) / dt;
     const g = heightAt(pos.x, pos.z);
     st.vy -= 14 * dt; pos.y += st.vy * dt;
     if (pos.y <= g) { pos.y = g; st.vy = 0; st.ground = true; }
@@ -147,7 +166,7 @@ export function createPlayer({ camera, dom, heightAt, buildings, intent = { x: 0
     const ceil = interiors?.ceilingAt(pos.x, pos.z) ?? null; // indoors: the camera stays under the ceiling and inside the walls
     for (let t = 0.3; t <= want; t += 0.25) {
       const p = pivot.clone().addScaledVector(dir, t);
-      if (solid(p.x, p.y, p.z) || (ceil !== null && p.y > ceil - 0.25) || (interiors && interiors.blocks(pivot.x, pivot.z, p.x, p.z))) { free = Math.max(0.3, t - 0.3); break; }
+      if (solid(p.x, p.y, p.z) || (ceil !== null && p.y > ceil - 0.25) || (interiors && interiors.blocks(pivot.x, pivot.z, p.x, p.z)) || camHit(p.x, p.y, p.z)) { free = Math.max(0.3, t - 0.3); break; }
     }
     st.camDist = free < st.camDist ? free : st.camDist + (free - st.camDist) * Math.min(1, dt * 3);
     camera.position.copy(pivot).addScaledVector(dir, st.camDist);

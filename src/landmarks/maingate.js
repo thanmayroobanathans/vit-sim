@@ -48,7 +48,17 @@ function offsetRing(r, d) {
     return [p[0] + (n1[0] + n2[0]) * k, p[1] + (n1[1] + n2[1]) * k]; });
 }
 
-export default function maingate({ THREE, building, heightAt, palette, paint, mergeGeometries, material }) {
+// What blocks the player (colliders.js boxes, world x/z, axis-aligned like the model): the planter round the monolith,
+// the pylon's guard-room base, the low block, the booth cabin and its four canopy posts, the boom posts, the open
+// sliding-gate leaves (thin walls). The booms themselves do not block: people walk round them, as they do.
+export const SOLIDS = [
+  [616.6, 623.1, 398.4, 409.6, 'monolith'], [611.3, 616.2, 388.2, 392.8, 'pylon'], [623.8, 627.6, 388.6, 392.4, 'pylon'],
+  [606.9, 609.1, 395.8, 397.6, 'booth'], [616.45, 616.85, 391.7, 392.1, 'boom post'], [623.15, 623.55, 391.7, 392.1, 'boom post'],
+  [606.3, 611.3, 390.4, 390.6, 'gate'], [627.6, 632.6, 390.4, 390.6, 'gate'],
+  ...[[606.3, 395.3], [609.7, 395.3], [606.3, 398.1], [609.7, 398.1]].map(([x, z]) => [x - 0.06, x + 0.06, z - 0.06, z + 0.06, 'booth post']),
+];
+export default function maingate({ THREE, building, heightAt, palette, paint, mergeGeometries, material, colliders = null }) {
+  if (colliders) for (const [x0, x1, z0, z1, tag] of SOLIDS) colliders.box({ x: (x0 + x1) / 2, z: (z0 + z1) / 2, hx: (x1 - x0) / 2, hz: (z1 - z0) / 2, tag: `maingate ${tag}` });
   const parts = [], base = building.base, add = (g, col) => parts.push(paint(g.index ? g.toNonIndexed() : g, col));
   const box = (x0, x1, y0, y1, z0, z1, col) => add(new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0).translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), col);
   const gy = (x, z) => heightAt(x, z) - base; // local ground height (the mesh stands on the gatehouse pad)

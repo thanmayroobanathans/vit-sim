@@ -39,6 +39,7 @@ import * as Gm from './life-game.js';
 import * as Tr from './life-trips.js';
 import * as Y from './life-yield.js';
 import { HOSTELS } from './landmarks/hostel.js';
+import { sidestep, separate } from './physics.js';
 
 const TUNE = {
   low: { people: 200, radius: 150, sweep: 4, perFrame: 2, lod: 32, vehR: 320, bus: 3, shuttle: 3, car: 5, rider: 10, auto: 8, gcar: 4, grider: 6,
@@ -424,7 +425,7 @@ function instanced(geo, mat, cap, extra = {}) {
 }
 
 // ---- build ----------------------------------------------------------------------------------------------------------
-export function buildLife({ data, heightAt, buildings, preset }) {
+export function buildLife({ data, heightAt, buildings, preset, colliders = null }) {
   const T = TUNE[preset] || TUNE.high, group = new THREE.Group(), rand = rng(20261224);
   group.name = 'life';
   const stats = { people: 0, travellers: 0, wanderers: 0, gap: 1, yieldsPerMin: 0, crossing: 0, waitingToCross: 0, near: 0, far: 0, target: 0, vehicles: {}, parked: {}, drawCalls: 0, triangles: 0, crowd: 0, network: {} };
@@ -897,6 +898,8 @@ export function buildLife({ data, heightAt, buildings, preset }) {
         }
       }
       if (p.crossing) { fwd = 0.55; p.hold = false; }
+      // the player in the way: step aside (physics.js sidestep), to the side away from them
+      if (player.on && !p.crossing && Math.abs(p.x - player.x) < 4.5 && Math.abs(p.z - player.z) < 4.5) want = sidestep(want, p.lat, p.x, p.z, p.ux, p.uz, player.x, player.z, Math.max(0.7, net.w[p.e] / 2 + 0.3));
       const dl = want - p.lat, lv = p.crossing ? 1.1 : 0.7, step = Math.max(-lv * dt, Math.min(lv * dt, dl));
       p.lat += step;
       if (p.crossing && Math.abs(want - p.lat) < 0.05) { p.crossing = false; p.waited = 0; p.yielded = false; }
@@ -953,7 +956,7 @@ export function buildLife({ data, heightAt, buildings, preset }) {
   }
 
   // a grid of people by 8 m cell (rebuilt every frame) so vehicles can brake for anyone in their lane
-  const PH = 8, HB = 4096, hHead = new Int32Array(HB), hNext = new Int32Array(T.people);
+  const PH = 8, HB = 4096, hHead = new Int32Array(HB).fill(-1), hNext = new Int32Array(T.people);
   const hk = (x, z) => ((Math.floor(x / PH) * 73856093) ^ (Math.floor(z / PH) * 19349663)) & (HB - 1);
   function hashPeople() {
     hHead.fill(-1);
@@ -1224,6 +1227,13 @@ export function buildLife({ data, heightAt, buildings, preset }) {
     }
   }
   stats.parked = { two: slots.two.length, cycle: slots.cycle.length, car: slots.car.length, auto: slots.auto.length };
+  // every slot is a solid in colliders.js (player, balls, camera), switched on only while a vehicle is drawn in it
+  // (y1 -Infinity: nothing there). [half width, half length, height]
+  const PARK_BOX = { two: [0.36, 0.95, 1.15], cycle: [0.27, 0.86, 1.05], car: [0.86, 1.98, 1.5], auto: [0.66, 1.32, 1.8] };
+  if (colliders) for (const [kind, list] of Object.entries(slots)) for (const s of list) {
+    const [hx, hz, top] = PARK_BOX[kind]; s.top = s.y + top;
+    s.solid = colliders.box({ x: s.x, z: s.z, hx, hz, yaw: -s.yaw, y0: s.y - 0.5, y1: -Infinity, tag: `parked:${kind}` });
+  }
   // slots by 60 m cell, for the re-pick
   const PC = 60, pgrid = new Map();
   for (const [kind, list] of Object.entries(slots)) list.forEach(s => { const k = rk(Math.floor(s.x / PC), Math.floor(s.z / PC)); let l = pgrid.get(k); if (!l) pgrid.set(k, l = []); l.push([kind, s]); });
@@ -1231,7 +1241,7 @@ export function buildLife({ data, heightAt, buildings, preset }) {
   let pk = { x: Infinity, z: Infinity, fx: 0, fz: 0, hour: -99 };
   function repickParked(hour) {
     pk = { x: cam.x, z: cam.z, fx: cam.fx, fz: cam.fz, hour };
-    for (const k in shown) shown[k] = [];
+    for (const k in shown) { for (const s of shown[k]) if (s.solid) s.solid.y1 = -Infinity; shown[k] = []; }
     const r = Math.max(T.parkR, 150), c0 = Math.floor((cam.x - r) / PC), c1 = Math.floor((cam.x + r) / PC), d0 = Math.floor((cam.z - r) / PC), d1 = Math.floor((cam.z + r) / PC);
     const cands = [];
     for (let i = c0; i <= c1; i++) for (let j = d0; j <= d1; j++) for (const it of pgrid.get(rk(i, j)) || []) {
@@ -1240,7 +1250,7 @@ export function buildLife({ data, heightAt, buildings, preset }) {
       cands.push([d, it]);
     }
     cands.sort((a, b) => a[0] - b[0]);
-    for (const [, [kind, s]] of cands) if (shown[kind].length < (T.parkCap[kind] || T.stand)) shown[kind].push(s);
+    for (const [, [kind, s]] of cands) if (shown[kind].length < (T.parkCap[kind] || T.stand)) { shown[kind].push(s); if (s.solid) s.solid.y1 = s.top; }
     // two-wheelers and bicycles: their own meshes, written now; parked cars and autos ride along with the moving ones
     M.two.n = M.bike.n = M.cycle.n = 0;
     for (const kind of ['two', 'cycle']) for (const s of shown[kind]) {
@@ -1322,6 +1332,15 @@ export function buildLife({ data, heightAt, buildings, preset }) {
     for (const v of vehicles) if (v.alive && Math.abs(v.x - pos.x) < 8 && Math.abs(v.z - pos.z) < 8 && v.k !== 'rider' && v.k !== 'grider') push(v.x, v.z, v.yaw, v.half, v.hw, v.y + (v.k === 'bus' ? 3.3 : 1.8));
     for (const s of shown.car) if (Math.abs(s.x - pos.x) < 5 && Math.abs(s.z - pos.z) < 5) push(s.x, s.z, s.yaw, 1.95, 0.84, s.y + 1.5);
     for (const s of shown.auto) if (Math.abs(s.x - pos.x) < 4 && Math.abs(s.z - pos.z) < 4) push(s.x, s.z, s.yaw, 1.3, 0.65, s.y + 1.8);
+    // students: soft separation (the player takes 60 % of the overlap, a walking leader's kerb offset the rest)
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let i = hHead[hk(pos.x + a * PH, pos.z + b * PH)]; i >= 0; i = hNext[i]) {
+      const p = people[i];
+      if (!p.alive || Math.abs(p.x - pos.x) > 1 || Math.abs(p.z - pos.z) > 1) continue;
+      const m = separate(pos.x, pos.z, 0.3, p.x, p.z, 0.28 * p.scale, 0.4);
+      if (!m) continue;
+      pos.x += m[0]; pos.z += m[1];
+      if (p.lead < 0) p.lat = Math.max(-3, Math.min(3, p.lat + m[2] * p.uz - m[3] * p.ux)); // +lat is (uz, -ux)
+    }
   }
 
   // debug: where the nearest vehicles of a kind are (for screenshots and bot tests)

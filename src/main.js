@@ -35,12 +35,16 @@ import { buildPlaces } from './places.js';
 import { PRESETS, bootPreset, pixelRatio, autoScale, gpuClass, shadowStrikes } from './quality.js';
 import { loadDetail } from './textures.js';
 import { tourStops, tourPose } from './flyover.js';
+import { createColliders } from './colliders.js';
+import { buildBalls } from './balls.js';
 import { installTouch } from './touch.js';
 import { createMaps } from './map.js';
+import { createRoute } from './route.js';
 import { BLOCKS, makeRoute, createRun, routeKey, fmt } from './dash.js';
 import { unlockAudio, setMuted, chime, countdown, warn, bell, fanfare } from './sfx.js';
 import { createGame } from './game/index.js';
 import { createNet } from './net/index.js';
+import { buildBoundary } from './boundary.js';
 
 const $ = id => document.getElementById(id);
 const bar = (p, text) => { $('bar').style.transform = `scaleX(${p})`; if (text) $('status').textContent = text; };
@@ -117,18 +121,22 @@ async function main() {
 
   bar(0.6, 'Buildings'); await tick();
   const buildings = buildBuildings(data, heightAt, new Set(Object.keys(LANDMARKS)), style || {});
-  const landmarks = buildLandmarks(buildings.records, heightAt);
+  // static solids every module can register (trees, props, gates, walls...); the player pushes out of them each frame
+  const colliders = createColliders();
+  const landmarks = buildLandmarks(buildings.records, heightAt, colliders);
   scene.add(buildings.group, landmarks.group);
 
   bar(0.8, 'Trees and sky'); await tick();
-  const trees = buildTrees(data, heightAt, buildings, ground, P.treeFar);
+  const trees = buildTrees(data, heightAt, buildings, ground, P.treeFar, colliders);
   const sky = buildSky();
   scene.add(trees.group, sky.mesh);
-  const ctx = { THREE, data, heightAt, buildings, ground, preset, scene };
+  const ctx = { THREE, data, heightAt, buildings, ground, preset, scene, colliders };
   const rail = buildRail(ctx);
   const details = buildDetails(ctx); // roof plant, sunshades, kerbs and road paint near the camera (LOD cells)
   const life = buildLife(ctx); // students, buses, cabs, cyclists, parked two-wheelers, gate-road traffic (life.js)
-  const extras = [buildGrass(ctx), buildProps(ctx), buildWater(ctx), rail, details, life]; // look-pass modules, one owner each
+  const balls = buildBalls(ctx); // footballs, basketballs and cones to kick (balls.js, physics.js)
+  const boundary = buildBoundary(ctx); // compound wall and every gate (boundary.js); gates open for player.pos
+  const extras = [buildGrass(ctx), buildProps(ctx), buildWater(ctx), rail, details, life, balls, boundary]; // look-pass modules, one owner each
   for (const e of extras) scene.add(e.group);
   // on Low the flat ground, the grass and the small roof/street details only receive shadows: drawing them into the
   // shadow map would cost more triangles than everything that visibly casts in the 80 m box
@@ -141,8 +149,10 @@ async function main() {
   scene.add(interiors.group);
   const intent = { x: 0, y: 0, run: false, lookX: 0, lookY: 0, jump: false, bike: false };
   const player = createPlayer({ camera, dom: canvas, heightAt, buildings, intent,
-    onRide: on => document.querySelector('.t-bike')?.setAttribute('aria-pressed', String(on)), interiors });
+    onRide: on => document.querySelector('.t-bike')?.setAttribute('aria-pressed', String(on)), interiors, colliders });
   scene.add(player.rig);
+  boundary.follow(player.pos);
+  balls.attach(player);
   const places = buildPlaces(data, names?.names || {});
 
   // the nearest spot outside every building (spiral search), so travel never lands inside a wall
@@ -193,8 +203,12 @@ async function main() {
     if (p && current !== p) banner(p); // a point place next to where we landed
   }
 
-  const maps = createMaps({ data, places, player, travel,
+  const maps = createMaps({ data, places, player, travel, onRoute: p => route.go(p),
     els: { mini: $('mini'), full: $('mapview'), fullCanvas: $('mapcanvas'), search: $('search'), results: $('results') } });
+  // Go to (src/route.js): the map's Walk buttons draw the shortest walk to a place's door on the ground
+  const route = createRoute({ THREE, data, heightAt, buildings, places, player, maps, interiors,
+    els: { chip: $('route'), name: $('route-name'), dist: $('route-dist'), close: $('route-x') } });
+  scene.add(route.group);
   $('btn-map').addEventListener('click', () => maps.show(true));
   $('map-close').addEventListener('click', () => maps.show(false));
   // the optional game layer (src/game): Discover VIT and Campus Conquest; G or the flag button opens its panel
@@ -207,6 +221,7 @@ async function main() {
   const at = qs.get('at'), xy = at && at.split(',').map(Number);
   const spawn = xy && xy.length === 2 && xy.every(Number.isFinite) ? { x: xy[0], z: xy[1] } : (at && places.bySlug(at)) || places.bySlug('main-gate-fountain') || { x: 0, z: 0 };
   travel(spawn.x, spawn.z, spawn.name ? spawn : null);
+  if (qs.get('route')) route.go(places.bySlug(qs.get('route'))); // ?route=<place slug>: start with a route shown
 
   // ---- time of day: the cycle runs one game hour per real minute; Settings or ?time= can hold a preset hour
   const fixed = parseTime(qs.get('time'));
@@ -393,18 +408,18 @@ async function main() {
     sky.update(camera.position); trees.update(camera.position); for (const e of extras) e.update(camera, dt, hour); shadows.update(camera);
     if (playing) {
       const now = performance.now();
-      updatePlace(now); maps.drawMini(now); game.update(dt, hour);
+      updatePlace(now); route.update(dt); maps.drawMini(now); game.update(dt, hour);
       const h = Math.floor(hour), m = Math.floor((hour - h) * 60);
       $('clock').textContent = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
     }
     net.update(dt, playing);
     post.render(dt);
   };
-  const info = { name, preset, gpu: gpuName, look: () => lookChoice, detail: detail.stats, post: post.stats, shadows: shadows.stats, grass: extras[0].stats, props: extras[1].stats, water: extras[2].stats, rail: rail.stats, details: details.stats, life: life.stats, interiors: interiors.stats, buildings: buildings.stats, landmarks: landmarks.stats, trees: trees.stats, places: places.list.length, game: game.stats, net: net.stats };
+  const info = { name, preset, gpu: gpuName, look: () => lookChoice, detail: detail.stats, post: post.stats, shadows: shadows.stats, grass: extras[0].stats, props: extras[1].stats, water: extras[2].stats, rail: rail.stats, details: details.stats, life: life.stats, balls: balls.stats, boundary: boundary.stats, colliders: colliders.stats, interiors: interiors.stats, buildings: buildings.stats, landmarks: landmarks.stats, trees: trees.stats, places: places.list.length, game: game.stats, net: net.stats, route: route.stats };
   if (qs.has('debug')) {
     installDebug({ renderer, frame, player, heightAt, info });
-    Object.assign(window.toolkit, { dash, startDash, stopDash, rail, interiors, scene, camera }); // Class Dash and the railway, for bot playtests
-    window.toolkit.net = net; window.toolkit.game = game; // the game layer: game.simulate(s), game.show(), game.conquest (getState, applyRemote, ...)
+    Object.assign(window.toolkit, { dash, startDash, stopDash, rail, interiors, scene, camera, colliders }); // Class Dash and the railway, for bot playtests
+    window.toolkit.net = net; window.toolkit.game = game; window.toolkit.route = route; window.toolkit.places = places; // the game layer: game.simulate(s), game.show(), game.conquest (getState, applyRemote, ...)
     const r = renderer.info; // for the qa-release canvas inspector
     Object.defineProperty(window, '__THREE_GAME_DIAGNOSTICS__', { get: () => ({ renderer: { calls: r.render.calls, triangles: r.render.triangles, geometries: r.memory.geometries, textures: r.memory.textures } }) });
   }

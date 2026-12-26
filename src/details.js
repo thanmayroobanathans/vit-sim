@@ -179,7 +179,21 @@ function roadItems(G, items, heightAt) {
     G.quad(d, c, [c[0], c[1] - WALK.h - 0.06, c[2]], [d[0], d[1] - WALK.h - 0.06, d[2]], [k.nx, 0, k.nz], C8.walkEdge);
   }
   for (const p of items.pavers) {
-    const L = Math.hypot(p.bx - p.ax, p.bz - p.az), col = p.k === 'steps' ? C8.steps : (Math.floor(p.u0 / 400) + Math.round(p.ax)) % 4 === 0 ? C8.paverGrey : C8.paverRed;
+    const L = Math.hypot(p.bx - p.ax, p.bz - p.az), col = p.k === 'steps' ? C8.steps : p.k === 'walk' ? C8.paverGrey : (Math.floor(p.u0 / 400) + Math.round(p.ax)) % 4 === 0 ? C8.paverGrey : C8.paverRed;
+    if (p.k === 'walk') { // inferred walk: 0.3 m concrete tiles a little above the mapped paths it joins, a kerb stone each side
+      const y = 0.05;
+      G.quad(H(p.ax, p.az, y), H(p.bx, p.bz, y), H(p.cx, p.cz, y), H(p.dx, p.dz, y), [0, 1, 0], col, K.paver, 255,
+        [[p.u0, 0], [p.u0 + L, 0], [p.u0 + L, p.w], [p.u0, p.w]]);
+      const nx = (p.dx - p.ax) / p.w, nz = (p.dz - p.az) / p.w, t = KERB.w, h = 0.1; // n: across the walk, a -> d
+      for (const [sx, sz, ex, ez, o] of [[p.ax, p.az, p.bx, p.bz, -1], [p.dx, p.dz, p.cx, p.cz, 1]]) {
+        const ox = nx * o * t, oz = nz * o * t; // outward from the walk
+        const kuv = [[0, 0], [L, 0], [L, t], [0, t]];
+        G.quad(H(sx, sz, y), H(ex, ez, y), H(ex, ez, h), H(sx, sz, h), [-nx * o, 0, -nz * o], C8.kerb, K.kerb, 0, kuv);
+        G.quad(H(sx, sz, h), H(ex, ez, h), H(ex + ox, ez + oz, h), H(sx + ox, sz + oz, h), [0, 1, 0], C8.kerb, K.kerb, 0, kuv);
+        G.quad(H(sx + ox, sz + oz, h), H(ex + ox, ez + oz, h), H(ex + ox, ez + oz, -0.05), H(sx + ox, sz + oz, -0.05), [nx * o, 0, nz * o], C8.kerb, K.kerb, 0, kuv);
+      }
+      continue;
+    }
     G.quad(H(p.ax, p.az, 0.04), H(p.bx, p.bz, 0.04), H(p.cx, p.cz, 0.04), H(p.dx, p.dz, 0.04), [0, 1, 0], col, K.paver, 0,
       [[p.u0, 0], [p.u0 + L, 0], [p.u0 + L, p.w], [p.u0, p.w]]);
   }

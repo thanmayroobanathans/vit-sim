@@ -63,7 +63,7 @@ export function createBursts(THREE, scene, heightAt, { low = false } = {}) {
       const up = ease(clamp01((t - 0.22) / 0.3)), thin = 1 - 0.7 * clamp01((t - 0.6) / 1.4);
       const w = B < 1 ? 0.32 : 1.1;                               // a discovery happens at the player: keep it slim
       b.col.scale.set(w * thin, Math.max(0.01, 34 * B * up), w * thin);
-      b.col.material.uniforms.uA.value = (t < 0.22 ? 0 : B < 1 ? 0.4 : 0.85) * (1 - clamp01((t - 0.7) / 1.5));
+      b.col.material.uniforms.uA.value = (t < 0.22 ? 0 : B < 1 ? 0.22 : 0.85) * (1 - clamp01((t - 0.7) / 1.5));
       // sparks: burst at impact, rise, drift and fall
       const ts = Math.max(0, t - 0.25);
       for (let k = 0; k < b.seeds.length; k++) {

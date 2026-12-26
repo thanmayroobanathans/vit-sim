@@ -20,11 +20,15 @@ function paint(ctx, data, field, s, mask) {
     for (const a of data.areas) if (a.k === k) { ctx.beginPath(); a.rings.map(toPts).forEach(ring); ctx.fill('evenodd'); }
   }
   ctx.lineCap = ctx.lineJoin = 'round';
-  for (const k of ['rail', 'road', 'path', 'steps']) { // the railway corridor first: level crossings show the road
-    ctx.strokeStyle = mask ? '#fff' : palette[k];
-    for (const p of data.paths) if (p.k === k) {
+  // the railway corridor first: level crossings show the road. Inferred walks (k 'walk', tools/add_walkways.py) go
+  // under the roads and mapped paths they join: concrete with a pale kerb line, drawn as a wider kerb stroke first
+  for (const k of ['rail', 'walk-kerb', 'walk', 'road', 'path', 'steps']) {
+    if (mask && k === 'walk-kerb') continue;
+    const kk = k === 'walk-kerb' ? 'walk' : k;
+    ctx.strokeStyle = mask ? '#fff' : k === 'walk-kerb' ? '#9f988b' : k === 'walk' ? '#d8d3c9' : palette[k]; // pale concrete, kerb line
+    for (const p of data.paths) if (p.k === kk) {
       const pts = toPts(p.p);
-      ctx.lineWidth = (p.w + (mask ? 2 : 0)) * s;
+      ctx.lineWidth = (p.w + (mask ? 2 : k === 'walk-kerb' ? 0.9 : 0)) * s;
       ctx.beginPath(); ctx.moveTo(X(pts[0][0]), Z(pts[0][1]));
       for (const q of pts) ctx.lineTo(X(q[0]), Z(q[1]));
       ctx.stroke();

@@ -41,13 +41,13 @@ export const LANDMARKS = {
   r21161420: hostel, r21161419: hostel, r21145439: hostel, r21145440: hostel, r21145438: hostel, // LH Mother Teresa, Jhansi Rani, Ida Scudder, Suu Kyi, unnamed
 };
 
-export function buildLandmarks(records, heightAt) {
+export function buildLandmarks(records, heightAt, colliders = null) { // colliders.js: builders register pillars, booths...
   const material = solidMaterial(), group = new THREE.Group(), built = [];
   for (const rec of records) {
     const build = LANDMARKS[rec.id];
     if (!build) continue;
     try {
-      const obj = build({ THREE, building: rec, heightAt, palette, paint, mergeGeometries, material });
+      const obj = build({ THREE, building: rec, heightAt, palette, paint, mergeGeometries, material, colliders });
       obj.name = `landmark:${rec.id}`;
       group.add(obj);
       built.push(rec.id);

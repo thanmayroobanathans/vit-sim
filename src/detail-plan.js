@@ -392,9 +392,10 @@ export function roadPlan(paths, { campus, solid = () => false, targets = [] } = 
       }
     }
   }
-  // mapped footpaths and steps as paver strips, cut where they cross a road or run into a building
+  // mapped footpaths and steps as paver strips, cut where they cross a road or run into a building; inferred walks
+  // (k 'walk': door, plinth and gap walks from tools/add_walkways.py) the same, drawn as concrete tiles with kerbs
   paths.forEach(p => {
-    if (p.k !== 'path' && p.k !== 'steps') return;
+    if (p.k !== 'path' && p.k !== 'steps' && p.k !== 'walk') return;
     const pts = []; for (let i = 0; i < p.p.length; i += 2) pts.push([p.p[i], p.p[i + 1]]);
     if (pts.length < 2 || !pts.some(q => campus(q[0], q[1]))) return;
     const L = offsetLine(pts, p.w / 2), Rr = offsetLine(pts, -p.w / 2);

@@ -3,6 +3,22 @@
 Source of truth between sessions (this VM's files don't persist). A fresh session continues from:
 "Continue the VIT simulator from PROGRESS.md". Read `DESIGN.md` first, then this file top to bottom.
 
+## Status (2026-12-26, v1.2)
+
+- **v1.2: gates, walls, walkways, routes, physics** (after "No gate, indoor, real path, physics").
+  - Collisions (src/colliders.js registry, src/physics.js, src/balls.js): trunks of every tree, street props, parked
+    vehicles, Main Gate structures, SJT porch columns, hostel porches; swept movement (0.15 m steps) so nothing
+    tunnels at bike speed; bike stops/rocks on a hard hit; camera pulls in before solids; students step aside.
+    16 kickable balls/cones (footballs on SJT Ground, Kalpana Chawla Ground, track pitch; basketballs; gate cones).
+  - Boundary (tools/add_boundary.py, src/boundary.js): 10.7 km compound wall (17 OSM walls + 8.3 km inferred along
+    the campus relation outline), 26 gates (7 from OSM, 19 inferred where roads/paths cross the wall) with piers,
+    sliding/swing leaves, booms, booths; open for the player and life.js vehicles; collide when closed.
+  - Walkways (tools/add_walkways.py): +11 OSM ways the bake missed, +308 inferred walks (door connectors, plinths,
+    gap bridges), marked src:'inferred'; drawn as pale concrete with kerbs. No satellite imagery used.
+  - Route (src/route.js, route-core.js): map search result > Walk: teal ribbon with arrows to the door, re-routes,
+    distance chip, minimap arrow.
+- Next: indoor (easy doors, upper floors, real rooms).
+
 ## Status (2026-12-25, v1.1)
 
 - **v1.1 graphics pass for the APK** (threejs-aaa-graphics-builder scorecard, phone first):

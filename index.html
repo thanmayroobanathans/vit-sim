@@ -52,6 +52,13 @@
   #mini-wrap { position: absolute; top: calc(12px + var(--sat)); left: calc(12px + var(--sal)); width: 150px; }
   #mini { width: 150px; height: 150px; border-radius: 50%; border: 2px solid rgba(255, 245, 234, .55); box-shadow: 0 4px 18px rgba(0,0,0,.35); display: block; }
   #where { margin-top: 6px; font-size: 13px; font-weight: 600; text-align: center; text-shadow: 0 1px 3px rgba(0,0,0,.8); min-height: 1.3em; }
+  #route { margin-top: 6px; display: flex; align-items: center; gap: 6px; background: var(--glass); border: 1px solid var(--line); border-left: 3px solid #ffd24a; border-radius: 6px; padding: 5px 4px 5px 8px; pointer-events: auto; font-size: 12px; }
+  #route[hidden] { display: none; }
+  #route .rt-txt { flex: 1; min-width: 0; } #route-name { font-weight: 700; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #route-dist { font-variant-numeric: tabular-nums; color: #ffd24a; font-weight: 700; }
+  #route-x { border: 0; background: transparent; color: inherit; font-size: 16px; line-height: 1; padding: 4px 6px; min-width: 28px; min-height: 28px; }
+  #results li { display: flex; align-items: stretch; gap: 4px; } #results li > button:first-child { flex: 1; min-width: 0; }
+  #results .r-go { width: auto; flex: none; font-weight: 700; font-size: 12px; color: #ffd24a; border: 1px solid rgba(255,210,74,.45); align-items: center; padding: 6px 10px; }
   #topright { position: absolute; top: calc(12px + var(--sat)); right: calc(12px + var(--sar)); display: flex; gap: 8px; align-items: center; }
   #topright button { pointer-events: auto; background: var(--glass); width: 44px; padding: 0; display: grid; place-items: center; }
   #topright svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; }
@@ -208,7 +215,8 @@
 <canvas id="view" tabindex="0"></canvas>
 
 <div id="hud" hidden>
-  <div id="mini-wrap"><canvas id="mini" width="150" height="150"></canvas><div id="where"></div></div>
+  <div id="mini-wrap"><canvas id="mini" width="150" height="150"></canvas><div id="where"></div>
+    <div id="route" hidden><div class="rt-txt"><span id="route-name"></span><span id="route-dist"></span></div><button id="route-x" aria-label="Stop the route">✕</button></div></div>
   <div id="banner"><div class="b-kind"></div><div class="b-name"></div></div>
   <div id="topright">
     <button id="g-chip" hidden aria-label="Campus Conquest standings"></button>
